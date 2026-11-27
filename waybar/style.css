@@ -1,0 +1,255 @@
+/* ==========================================================================
+   J-RICE Waybar — HyDE-inspired full stylesheet
+   Imports theme variables from generated/theme-vars.css.
+   THIS FILE IS NOT OVERWRITTEN BY theme.py — only the variables file is.
+   ========================================================================== */
+
+@import url("/home/jd/jrice/generated/theme-vars.css");
+
+/* ---------- Nerd Font icon reference (for contributors) ------------------
+   Workspace dot   • (U+2022)
+   CPU             󰍛  (nf-md-cpu_64_bit)
+   RAM             󰓅  (nf-md-memory)
+   Network wifi    󰤨  (nf-md-wifi)
+   Network eth     󰈀  (nf-md-ethernet)
+   Network off     󰤭  (nf-md-wifi_off)
+   Volume          󰕾  (nf-md-volume_high)
+   Volume mute     󰖁  (nf-md-volume_off)
+   Brightness      󰃞  (nf-md-brightness_5)
+   Battery full    󰁹  (nf-md-battery)
+   Battery charge  󰂄  (nf-md-battery_charging)
+   Clock           󰥔  (nf-md-clock)
+   -------------------------------------------------------------------------*/
+
+/* ---------- Global reset ------------------------------------------------- */
+* {
+    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", "Noto Sans", monospace;
+    font-size: 13px;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    margin: 0;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+/* ---------- Bar window --------------------------------------------------- */
+window#waybar {
+    background-color: alpha(@background, 0.88);
+    border-bottom: 1px solid alpha(@accent, 0.18);
+    color: @foreground;
+    transition: background 0.3s ease;
+}
+
+window#waybar.hidden {
+    opacity: 0.3;
+}
+
+/* ---------- Generic module pill ------------------------------------------ */
+.modules-left,
+.modules-center,
+.modules-right {
+    padding: 0 4px;
+}
+
+/* Every widget inside the bar */
+#workspaces,
+#window,
+#clock,
+#cpu,
+#memory,
+#network,
+#pulseaudio,
+#backlight,
+#battery,
+#tray,
+#custom-power,
+#custom-theme {
+    padding: 2px 10px;
+    margin: 4px 2px;
+    border-radius: 10px;
+    color: @foreground;
+    background-color: alpha(@surface, 0.75);
+    transition: all 0.2s ease;
+}
+
+/* ---------- Workspaces --------------------------------------------------- */
+#workspaces {
+    padding: 2px 4px;
+    background-color: transparent;
+}
+
+#workspaces button {
+    padding: 2px 7px;
+    margin: 2px 1px;
+    border-radius: 8px;
+    color: @muted;
+    background-color: alpha(@surface, 0.6);
+    border: 1px solid transparent;
+    min-width: 28px;
+    transition: all 0.15s ease;
+}
+
+#workspaces button:hover {
+    background-color: alpha(@accent, 0.2);
+    color: @foreground;
+    border-color: alpha(@accent, 0.4);
+}
+
+#workspaces button.active {
+    background-color: alpha(@accent, 0.3);
+    color: @foreground;
+    border-color: @accent;
+    font-weight: bold;
+}
+
+#workspaces button.urgent {
+    background-color: alpha(#f38ba8, 0.3);
+    color: #f38ba8;
+    border-color: #f38ba8;
+}
+
+/* ---------- Window title ------------------------------------------------- */
+#window {
+    color: @foreground;
+    font-style: italic;
+    background-color: transparent;
+    padding: 2px 8px;
+}
+
+#window:empty {
+    background-color: transparent;
+    padding: 0;
+}
+
+/* ---------- Clock -------------------------------------------------------- */
+#clock {
+    font-weight: bold;
+    color: @foreground;
+    background-color: alpha(@accent, 0.15);
+    border: 1px solid alpha(@accent, 0.3);
+}
+
+/* ---------- System stats ------------------------------------------------- */
+#cpu {
+    color: #9ece6a;
+    background-color: alpha(#9ece6a, 0.08);
+}
+
+#cpu:hover {
+    background-color: alpha(#9ece6a, 0.18);
+}
+
+#memory {
+    color: #7dcfff;
+    background-color: alpha(#7dcfff, 0.08);
+}
+
+#memory:hover {
+    background-color: alpha(#7dcfff, 0.18);
+}
+
+/* ---------- Network ------------------------------------------------------ */
+#network {
+    color: @accent;
+    background-color: alpha(@accent, 0.08);
+}
+
+#network.disconnected {
+    color: #f38ba8;
+    background-color: alpha(#f38ba8, 0.08);
+}
+
+/* ---------- Audio -------------------------------------------------------- */
+#pulseaudio {
+    color: #bb9af7;
+    background-color: alpha(#bb9af7, 0.08);
+}
+
+#pulseaudio.muted {
+    color: @muted;
+    background-color: alpha(@muted, 0.08);
+}
+
+/* ---------- Brightness --------------------------------------------------- */
+#backlight {
+    color: #e0af68;
+    background-color: alpha(#e0af68, 0.08);
+}
+
+/* ---------- Battery ------------------------------------------------------ */
+#battery {
+    color: #9ece6a;
+    background-color: alpha(#9ece6a, 0.08);
+}
+
+#battery.charging {
+    color: #73daca;
+    background-color: alpha(#73daca, 0.08);
+}
+
+#battery.warning:not(.charging) {
+    color: #e0af68;
+    background-color: alpha(#e0af68, 0.08);
+}
+
+#battery.critical:not(.charging) {
+    color: #f38ba8;
+    background-color: alpha(#f38ba8, 0.08);
+    animation: battery-blink 1s linear infinite alternate;
+}
+
+@keyframes battery-blink {
+    from { opacity: 1.0; }
+    to   { opacity: 0.4; }
+}
+
+/* ---------- System tray -------------------------------------------------- */
+#tray {
+    background-color: alpha(@surface, 0.5);
+}
+
+#tray > .passive {
+    -gtk-icon-effect: dim;
+}
+
+#tray > .needs-attention {
+    -gtk-icon-effect: highlight;
+    background-color: alpha(#f38ba8, 0.2);
+}
+
+/* ---------- Custom modules ---------------------------------------------- */
+#custom-power {
+    color: #f38ba8;
+    background-color: alpha(#f38ba8, 0.08);
+    padding: 2px 10px;
+    font-weight: bold;
+}
+
+#custom-power:hover {
+    background-color: alpha(#f38ba8, 0.25);
+}
+
+#custom-theme {
+    color: @accent;
+    background-color: alpha(@accent, 0.08);
+    padding: 2px 10px;
+}
+
+#custom-theme:hover {
+    background-color: alpha(@accent, 0.22);
+}
+
+/* ---------- Tooltip ------------------------------------------------------ */
+tooltip {
+    background-color: @surface;
+    border: 1px solid alpha(@accent, 0.4);
+    border-radius: 10px;
+    padding: 6px 10px;
+    color: @foreground;
+}
+
+tooltip label {
+    color: @foreground;
+}

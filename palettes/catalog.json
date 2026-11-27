@@ -1,0 +1,22 @@
+{
+  "purple": {
+    "name": "Purple",
+    "primary": "#bb9af7",
+    "secondary": "#9d7cd8"
+  },
+  "blue": {
+    "name": "Blue",
+    "primary": "#7aa2f7",
+    "secondary": "#5d83d8"
+  },
+  "pink": {
+    "name": "Pink",
+    "primary": "#f776a8",
+    "secondary": "#db5b91"
+  },
+  "green": {
+    "name": "Green",
+    "primary": "#9ece6a",
+    "secondary": "#73a94a"
+  }
+}

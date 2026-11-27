@@ -1,0 +1,12 @@
+show=drun
+allow_images=true
+width=560
+height=460
+location=center
+prompt=  Search...
+matching=fuzzy
+insensitive=true
+hide_scroll=true
+no_actions=true
+term=kitty
+parse_search=true

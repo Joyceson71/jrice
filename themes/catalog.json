@@ -1,0 +1,46 @@
+{
+  "hyde": {
+    "name": "HyDE Original",
+    "background": "#101018",
+    "surface": "#191925",
+    "foreground": "#e6e6f0",
+    "muted": "#9292a8",
+    "rounding": 12,
+    "gaps_in": 5,
+    "gaps_out": 12,
+    "blur": true
+  },
+  "cyberpunk": {
+    "name": "Cyberpunk",
+    "background": "#100916",
+    "surface": "#1d1028",
+    "foreground": "#f5eaff",
+    "muted": "#b69ac9",
+    "rounding": 14,
+    "gaps_in": 6,
+    "gaps_out": 14,
+    "blur": true
+  },
+  "minimal": {
+    "name": "Minimal",
+    "background": "#151719",
+    "surface": "#202427",
+    "foreground": "#e7ebed",
+    "muted": "#9ba5aa",
+    "rounding": 8,
+    "gaps_in": 4,
+    "gaps_out": 10,
+    "blur": false
+  },
+  "tokyo-night": {
+    "name": "Tokyo Night",
+    "background": "#1a1b2e",
+    "surface": "#24253a",
+    "foreground": "#c0caf5",
+    "muted": "#7982a9",
+    "rounding": 12,
+    "gaps_in": 5,
+    "gaps_out": 12,
+    "blur": true
+  }
+}
