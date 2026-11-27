@@ -1,208 +1,104 @@
 # J-RICE — HyDE-inspired Hyprland desktop for Kali Linux
 
-A polished, complete HyDE-style desktop built on Kali Linux Rolling.  
-Runs on Hyprland 0.57 (Lua configuration format). AMD GPU. 1366×768+.
+A modular HyDE-inspired Hyprland desktop configuration for Kali Linux Rolling (AMD GPU, Hyprland 0.57 Lua config).
 
 ---
 
-## Themes
+## Themes & Accents
 
-| Name | Background | Accent |
-|---|---|---|
-| HyDE Original | `#101018` | Soft dark blue-purple |
-| Cyberpunk | `#100916` | Neon purple/pink |
-| Minimal | `#151719` | Clean neutral |
-| Tokyo Night | `#1a1b2e` | Blue / lavender |
-
-Accent colours: **Purple · Blue · Pink · Green**
+| Theme | Background | Surface | Accent options |
+|---|---|---|---|
+| `hyde` (HyDE Original) | `#101018` | `#191925` | `purple`, `blue`, `pink`, `green` |
+| `cyberpunk` | `#100916` | `#1d1028` | `purple`, `blue`, `pink`, `green` |
+| `minimal` | `#151719` | `#202427` | `purple`, `blue`, `pink`, `green` |
+| `tokyo-night` | `#1a1b2e` | `#24253a` | `purple`, `blue`, `pink`, `green` |
 
 ---
 
-## Quick Setup (on Kali Linux)
+## Setup on Kali Linux
+
+Run from a TTY or XFCE session (XFCE is preserved intact):
 
 ```bash
-# 1. Clone the repo (or pull latest)
 git clone https://github.com/Joyceson71/jrice.git ~/jrice
 cd ~/jrice
 
-# 2. Install system dependencies
+# 1. Install Kali/Debian packages (waybar, kitty, wofi, swaync, portals, GTK3/Pillow, wev, etc.)
 bash scripts/install-deps.sh
 
-# 3. Install Nerd Fonts
+# 2. Install JetBrainsMono Nerd Font
 bash scripts/install-fonts.sh
 
-# 4. Symlink configs to ~/.config/
+# 3. Symlink configs into ~/.config/ (backs up existing non-symlinks)
 bash scripts/deploy.sh
 
-# 5. Apply initial theme
-python3 scripts/theme.py reload
-
-# 6. Start Hyprland
-#    - From display manager: select "Hyprland" session
-#    - From TTY: type  Hyprland
+# 4. Start Hyprland from your display manager or TTY
+Hyprland
 ```
 
 ---
 
-## Keybindings
+## Keybindings (`hypr/lua/keybindings.lua`)
 
 | Binding | Action |
 |---|---|
-| `Super + Enter` | Terminal (Kitty) |
-| `Super + D` | App launcher (Wofi) |
-| `Super + E` | File manager (Thunar) |
-| `Super + B` | Browser (Firefox) |
-| `Super + Q` | Close window |
+| `Super + Enter` | Terminal (`kitty`) |
+| `Super + D` | App launcher (`wofi --show drun`) |
+| `Super + E` | File manager (`thunar`) |
+| `Super + B` | Browser (`firefox-esr`) |
+| `Super + Q` | Close active window |
 | `Super + V` | Toggle floating |
 | `Super + F` | Fullscreen |
-| `Super + Shift + L` | Lock screen |
-| `Super + Shift + Q` | Power menu |
-| `Super + Shift + T` | Cycle theme |
-| `Super + Shift + W` | Next wallpaper |
-| `Super + Shift + P` | Previous wallpaper |
-| `Super + Shift + N` | Random wallpaper |
-| `Super + Shift + G` | Wallpaper gallery |
-| `Print` | Screenshot (region select) |
-| `Shift + Print` | Screenshot (full screen) |
-| `Ctrl + Print` | Screenshot to clipboard |
-| `Super + 1-9` | Switch workspace |
-| `Super + Shift + 1-9` | Move window to workspace |
+| `Super + P` | Pseudotile |
+| `Super + S` | Toggle dwindle split |
 | `Super + Left/Right/Up/Down` | Move focus |
+| `Super + Shift + Left/Right/Up/Down` | Move window |
+| `Super + 1-9` / `Super + Shift + 1-9` | Switch / move to workspace |
+| `Super + L` | Lock screen (`hyprlock`) |
+| `Super + Shift + Q` | Power menu (`logout-menu.sh`) |
+| `Super + M` | Exit Hyprland |
+| `Super + Shift + R` | Reload Hyprland |
+| `Super + N` | Toggle SwayNC notification center |
+| `Super + Shift + W` / `P` / `N` | Next / Previous / Random wallpaper |
+| `Super + Shift + G` | Thumbnail wallpaper gallery (`wallpaper-gallery.py`) |
+| `Super + Shift + T` | Cycle theme |
+| `Super + Ctrl + T` | Graphical theme & accent picker (`theme-gui.py`) |
+| `Print` / `Shift + Print` / `Ctrl + Print` | Region / Full / Clipboard screenshot |
 
 ---
 
-## Theme System
+## Architecture
 
-The theme system is **non-destructive**. Component CSS files are never overwritten.
+### Non-destructive Theme System (`scripts/theme.py`)
+`theme.py` writes only generated color fragments and never overwrites hand-crafted component CSS:
 
-### Architecture
-
-```
+```text
 scripts/theme.py set --theme THEME --accent ACCENT
-       │
-       ├─► generated/theme-vars.css  (CSS variables — the only generated file)
-       ├─► hypr/lua/theme.lua        (Hyprland colours / gaps)
-       ├─► kitty/theme.conf          (terminal colours)
-       └─► hypr/hyprpaper.conf       (wallpaper selection)
-
-waybar/style.css   → @import generated/theme-vars.css  (never overwritten)
-wofi/style.css     → @import generated/theme-vars.css  (never overwritten)
-swaync/style.css   → @import generated/theme-vars.css  (never overwritten)
+  ├── generated/theme-vars.css   (@define-color variables, symlinked into ~/.config/{waybar,wofi,swaync}/theme-vars.css)
+  ├── generated/qt-colors.conf   (Qt5ct / Qt6ct color palette)
+  ├── hypr/lua/theme.lua         (Hyprland gaps, rounding, blur, borders)
+  ├── kitty/theme.conf           (16-color terminal palette)
+  ├── hypr/hyprpaper.conf        (Hyprpaper 0.8+ wallpaper {} block)
+  └── hypr/hyprlock.conf         (Wallpaper backdrop, clock, date, input-field)
 ```
 
-### CLI Usage
+When run inside an active Hyprland session (`HYPRLAND_INSTANCE_SIGNATURE` set), `theme.py` reloads each daemon synchronously and reports `[OK]` / `[WARN]` / `[FAIL]` / `[SKIP]` per component (`hyprland`, `waybar`, `swaync`, `hyprpaper`, `kitty`, `gtk/qt`), returning exit code `1` on reload failure.
 
-```bash
-# Check current theme
-python3 ~/jrice/scripts/theme.py status
-
-# Switch to Cyberpunk + Pink
-python3 ~/jrice/scripts/theme.py set --theme cyberpunk --accent pink
-
-# Switch theme only (keep accent)
-python3 ~/jrice/scripts/theme.py set --theme tokyo-night
-
-# Reload current theme (after reboot, etc.)
-python3 ~/jrice/scripts/theme.py reload
-
-# Graphical theme picker
-python3 ~/jrice/scripts/theme-gui.py
-```
-
-### Wallpaper CLI
-
-```bash
-python3 ~/jrice/scripts/wallpaper.py status   # show current
-python3 ~/jrice/scripts/wallpaper.py list     # list all for theme
-python3 ~/jrice/scripts/wallpaper.py next     # next wallpaper
-python3 ~/jrice/scripts/wallpaper.py prev     # previous wallpaper
-python3 ~/jrice/scripts/wallpaper.py random   # random wallpaper
-python3 ~/jrice/scripts/wallpaper.py gallery  # graphical picker (wofi/zenity)
-python3 ~/jrice/scripts/wallpaper.py set 3    # set by 1-based index
-```
+### Wallpaper Collection & Gallery
+- Graphical thumbnail gallery: `python3 ~/jrice/scripts/wallpaper.py gallery` launches `scripts/wallpaper-gallery.py` (GTK3 `Gtk.FlowBox` with cached thumbnails in `~/.cache/jrice/thumbs/`) and falls back to Wofi `--allow-images` (`img:<thumb>\ttext:<name>`) if PyGObject/GTK3 is unavailable.
+- Provenance audit: see [wallpapers/SOURCES.md](wallpapers/SOURCES.md). Existing wallpapers (`Agundur-KDE/Wallpapers` + third-party images) are preserved; run `bash scripts/fetch-hyde-wallpapers.sh` if you also want the official `HyDE-Project/hyde-themes` wallpapers downloaded separately.
 
 ---
 
-## Project Structure
+## Verification Status (Requires Live Kali Hyprland Session)
 
-```
-jrice/
-├── hypr/                  Hyprland configuration
-│   ├── hyprland.lua        Main entry (Hyprland 0.57 Lua format)
-│   ├── lua/
-│   │   ├── appearance.lua  Animation curves + window styling
-│   │   ├── autostart.lua   Startup programs
-│   │   ├── keybindings.lua All keybindings
-│   │   ├── monitors.lua    Monitor setup
-│   │   └── theme.lua       Generated: colours/gaps (DO NOT HAND-EDIT)
-│   ├── hypridle.conf       Idle/DPMS management
-│   ├── hyprlock.conf       Generated: lock screen (wallpaper + colours)
-│   └── hyprpaper.conf      Generated: wallpaper daemon settings
-├── waybar/
-│   ├── config.jsonc        Waybar modules and layout
-│   └── style.css           Full Waybar styling (imports theme-vars.css)
-├── wofi/
-│   ├── config              Wofi settings
-│   └── style.css           Wofi styling (imports theme-vars.css)
-├── kitty/
-│   ├── kitty.conf          Kitty layout/font config
-│   └── theme.conf          Generated: colour palette
-├── swaync/
-│   ├── config.json         SwayNC settings
-│   └── style.css           SwayNC styling (imports theme-vars.css)
-├── scripts/
-│   ├── theme.py            Theme manager (non-destructive)
-│   ├── theme-gui.py        Graphical theme picker
-│   ├── wallpaper.py        Wallpaper manager
-│   ├── logout-menu.sh      Power/session menu
-│   ├── cycle-theme.sh      Cycle to next theme
-│   ├── set-theme.sh        Set specific theme
-│   ├── deploy.sh           Symlink configs to ~/.config/
-│   ├── install-deps.sh     Install Kali/Debian packages
-│   └── install-fonts.sh    Install JetBrainsMono Nerd Font
-├── themes/catalog.json     Theme colour definitions
-├── palettes/catalog.json   Accent colour definitions
-├── wallpapers/             Wallpaper collections
-│   ├── hyde/               HyDE Original wallpapers
-│   ├── cyberpunk/          Cyberpunk wallpapers
-│   ├── minimal/            Minimal wallpapers
-│   └── tokyo-night/        Tokyo Night wallpapers
-├── generated/              Auto-generated files (tracked for portability)
-│   └── theme-vars.css      Active CSS colour variables
-└── state/
-    ├── theme.json          Active theme + accent selection
-    └── wallpaper.json      Active wallpaper index per theme
-```
+Static configuration, Python syntax, and JSON/CSS generation checks pass offline; **live session tests must be run on the Kali machine inside Hyprland**:
 
----
-
-## Notes
-
-- **XFCE is preserved**: nothing here touches XFCE. Use your display manager to switch sessions.
-- **Hyprland version**: 0.57 Lua config format. Do not use legacy `.conf` syntax.
-- **AMD GPU**: Hyprland works natively with AMD via the Mesa/amdgpu stack.
-- **No pacman/AUR**: All packages are Debian/Kali-compatible.
-
----
-
-## Acceptance Checklist
-
-- [x] Hyprland starts successfully
-- [x] Super key keybindings defined
-- [x] Keyboard/mouse input configured
-- [x] Cursor rendered via Adwaita (no_hardware_cursors = 1)
-- [x] Waybar — polished, icons, all modules
-- [x] App launcher (Wofi) styled
-- [x] Terminal (Kitty) configured + themed
-- [x] Notifications (SwayNC) styled
-- [x] Lock screen shows wallpaper + clock + date + password field
-- [x] Idle → lock → DPMS → suspend chain
-- [x] Power menu (Lock / Sleep / Logout / Reboot / Shutdown)
-- [x] Wallpaper gallery picker
-- [x] Next/Prev/Random wallpaper keybindings
-- [x] Theme system — 4 themes × 4 accent colours
-- [x] Theme selection persists after reboot (state/theme.json)
-- [x] Wallpaper selection persists after reboot (state/wallpaper.json)
-- [x] CSS never destroyed on theme switch
-- [x] XFCE remains usable as fallback
-- [x] Deploy script for clean installation
+- [ ] `bash scripts/install-deps.sh` & `bash scripts/deploy.sh` verified on Kali Rolling
+- [ ] Hyprland 0.57 launches cleanly with AMD GPU and `1366x768` output
+- [ ] Super key diagnosed & verified (`bash scripts/diagnose-super.sh` and `wev`)
+- [ ] `hyprlock --config ~/.config/hypr/hyprlock.conf` verified against installed Hyprlock version (backdrop, clock, unlock)
+- [ ] Waybar spacing/overflow & modules verified visually at `1366x768`
+- [ ] D-Bus & XDG portals (`/usr/libexec/xdg-desktop-portal*`, `polkit-gnome`) verified via `${XDG_RUNTIME_DIR:-/tmp}/jrice-session-init.log`
+- [ ] Theme & wallpaper live reload (`theme.py set`, `wallpaper.py gallery`) + reboot persistence verified
+- [ ] XFCE fallback session verified intact

@@ -1,0 +1,14 @@
+/* J-RICE theme variables — AUTO-GENERATED, do not hand-edit.
+   Component stylesheets import this file; layout CSS is never overwritten.
+   Theme  : HyDE Original
+   Accent : Purple
+*/
+@define-color background    #101018;
+@define-color surface       #191925;
+@define-color foreground    #e6e6f0;
+@define-color muted         #9292a8;
+@define-color accent        #bb9af7;
+@define-color accent_alt    #9d7cd8;
+@define-color accent_dim    alpha(#bb9af7, 0.25);
+@define-color surface_dim   alpha(#191925, 0.85);
+@define-color surface_hover alpha(#191925, 0.95);

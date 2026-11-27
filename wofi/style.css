@@ -1,59 +1,54 @@
 /* ==========================================================================
-   J-RICE Wofi stylesheet — HyDE-inspired launcher
-   Imports theme variables. THIS FILE IS NOT OVERWRITTEN BY theme.py.
+   J-RICE Wofi stylesheet — HyDE-inspired launcher + thumbnail fallback
+   Imports theme variables from theme-vars.css (symlinked to generated/).
+   THIS FILE IS NOT OVERWRITTEN BY theme.py.
    ========================================================================== */
 
-@import url("/home/jd/jrice/generated/theme-vars.css");
+@import url("theme-vars.css");
 
-/* ---------- Main window -------------------------------------------------- */
 window {
-    background-color: alpha(@background, 0.92);
+    background-color: alpha(@background, 0.94);
     border: 1px solid alpha(@accent, 0.45);
     border-radius: 16px;
     padding: 0;
 }
 
-/* ---------- Outer box (contains input + scroller) ----------------------- */
 #outer-box {
     padding: 10px;
 }
 
-/* ---------- Search input ------------------------------------------------- */
 #input {
-    background-color: alpha(@surface, 0.9);
+    background-color: alpha(@surface, 0.95);
     border: 1px solid alpha(@accent, 0.4);
     border-radius: 10px;
     padding: 8px 14px;
     margin: 0 0 8px 0;
     color: @foreground;
-    font-size: 14px;
+    font-size: 13px;
     caret-color: @accent;
     outline: none;
 }
 
 #input:focus {
     border-color: @accent;
-    background-color: alpha(@surface, 1.0);
 }
 
-/* ---------- Results scroller --------------------------------------------- */
 #scroll {
     margin: 0;
     padding: 0;
 }
 
-/* ---------- Inner results box ------------------------------------------- */
 #inner-box {
     margin: 0;
     padding: 0;
     background-color: transparent;
 }
 
-/* ---------- Individual result entry -------------------------------------- */
 #entry {
     padding: 7px 12px;
-    margin: 1px 2px;
-    border-radius: 9px;
+    margin: 2px 2px;
+    border-radius: 10px;
+    border: 1px solid transparent;
     background-color: transparent;
     color: @foreground;
     transition: background 0.1s ease;
@@ -61,20 +56,20 @@ window {
 
 #entry:selected {
     background-color: alpha(@accent, 0.22);
-    border: 1px solid alpha(@accent, 0.35);
+    border: 1px solid alpha(@accent, 0.45);
     color: @foreground;
 }
 
 #entry:hover {
-    background-color: alpha(@surface, 0.75);
+    background-color: alpha(@surface, 0.8);
 }
 
-/* ---------- App icon ----------------------------------------------------- */
+#img,
 #entry image {
     margin-right: 10px;
+    border-radius: 6px;
 }
 
-/* ---------- App name text ------------------------------------------------ */
 #text {
     color: @foreground;
     font-size: 13px;

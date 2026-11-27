@@ -1,43 +1,43 @@
 #!/usr/bin/env python3
 """
-J-RICE Theme Manager — NON-DESTRUCTIVE version.
+J-RICE Theme Manager — non-destructive architecture.
 
-Architecture:
-  - theme.py writes ONLY generated/theme-vars.css (CSS variables) and
-    generated/theme.lua (Lua variables for Hyprland colours).
-  - Component CSS files (waybar/style.css, wofi/style.css, swaync/style.css)
-    are NEVER overwritten; they import generated/theme-vars.css themselves.
-  - kitty/theme.conf is regenerated (safe — it's a colour-only fragment, not
-    a hand-edited layout file).
-  - hypr/lua/theme.lua is regenerated (safe — it's a colour/spacing block).
-  - state/theme.json tracks the active selection.
+Generates ONLY theme variables & color fragments:
+  - generated/theme-vars.css  (imported by waybar/style.css, wofi/style.css, swaync/style.css)
+  - generated/theme.css       (alias for compatibility)
+  - hypr/lua/theme.lua        (Hyprland borders/gaps/blur/rounding)
+  - kitty/theme.conf          (16-color terminal palette)
+  - hypr/hyprpaper.conf       (Hyprpaper 0.8+ wallpaper {} block)
+  - hypr/hyprlock.conf        (Hyprlock wallpaper + clock + date + input-field)
 
-Usage:
-  python3 theme.py status
-  python3 theme.py set --theme hyde --accent purple
-  python3 theme.py set --theme cyberpunk --accent pink
-  python3 theme.py reload   # re-apply current state without changing selection
+Component stylesheets (waybar/style.css, wofi/style.css, swaync/style.css)
+are NEVER overwritten.
+
+Reloads each running daemon synchronously and reports real OK / WARN / FAIL / SKIP
+status per component, exiting non-zero if an active daemon reload fails.
 """
 
 import argparse
 import json
 import os
+import shutil
 import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 
-ROOT = Path.home() / "jrice"
-THEMES_FILE   = ROOT / "themes"   / "catalog.json"
+ROOT = Path(os.environ.get("JRICE_ROOT") or Path(__file__).resolve().parent.parent)
+THEMES_FILE = ROOT / "themes" / "catalog.json"
 PALETTES_FILE = ROOT / "palettes" / "catalog.json"
-STATE_FILE    = ROOT / "state"    / "theme.json"
+STATE_FILE = ROOT / "state" / "theme.json"
+WALL_STATE_FILE = ROOT / "state" / "wallpaper.json"
 GENERATED_DIR = ROOT / "generated"
+EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
-
-# ---------------------------------------------------------------------------
-# JSON helpers
-# ---------------------------------------------------------------------------
 
 def read_json(path: Path) -> dict:
-    with path.open() as f:
+    with path.open(encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -46,8 +46,13 @@ def write_text(path: Path, content: str) -> None:
     path.write_text(content.rstrip() + "\n", encoding="utf-8")
 
 
+def hex_to_rgb_tuple(hex_color: str) -> tuple[int, int, int]:
+    h = hex_color.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
 def load_settings():
-    themes   = read_json(THEMES_FILE)
+    themes = read_json(THEMES_FILE)
     palettes = read_json(PALETTES_FILE)
 
     if STATE_FILE.exists():
@@ -63,32 +68,194 @@ def load_settings():
     return themes, palettes, state
 
 
-# ---------------------------------------------------------------------------
-# Generator — writes ONLY the generated/* files
-# ---------------------------------------------------------------------------
+def resolve_active_wallpaper(theme_key: str) -> Path:
+    """Resolve active wallpaper path from state/wallpaper.json + theme folder."""
+    wall_state = {}
+    if WALL_STATE_FILE.exists():
+        try:
+            wall_state = read_json(WALL_STATE_FILE)
+        except Exception:
+            wall_state = {}
 
-def generate(themes, palettes, state):
-    theme  = themes[state["theme"]]
+    wallpaper_dir = ROOT / "wallpapers" / theme_key
+    if not wallpaper_dir.is_dir():
+        raise ValueError(f"Wallpaper directory not found: {wallpaper_dir}")
+
+    papers = sorted(
+        p for p in wallpaper_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in EXTENSIONS
+    )
+    if not papers:
+        raise ValueError(f"No wallpapers found in {wallpaper_dir}")
+
+    val = wall_state.get(theme_key, 0)
+    if isinstance(val, str):
+        candidate = wallpaper_dir / val
+        if candidate.is_file():
+            return candidate
+        val = 0
+
+    idx = max(0, min(int(val), len(papers) - 1))
+    return papers[idx]
+
+
+def generate_wallpaper_configs(
+    active_wall: Path,
+    theme: dict,
+    accent: dict,
+    path_prefix: str | None = None,
+) -> None:
+    """Generate hypr/hyprpaper.conf and hypr/hyprlock.conf for active_wall."""
+    bg = theme["background"]
+    surface = theme["surface"]
+    fg = theme["foreground"]
+    muted = theme["muted"]
+    primary = accent["primary"]
+    secondary = accent["secondary"]
+    rounding = theme["rounding"]
+
+    wall_str = (
+        f"{path_prefix.rstrip('/')}/{active_wall.relative_to(ROOT).as_posix()}"
+        if path_prefix
+        else active_wall.as_posix()
+    )
+
+    # Hyprpaper 0.8+ block configuration syntax (no deprecated preload= lines)
+    hyprpaper = f"""\
+# J-RICE hyprpaper config — AUTO-GENERATED by theme.py
+# Theme: {theme['name']}
+ipc = true
+splash = false
+
+wallpaper {{
+    monitor =
+    path = {wall_str}
+    fit_mode = cover
+}}
+"""
+    write_text(ROOT / "hypr" / "hyprpaper.conf", hyprpaper)
+
+    sr, sg, sb = hex_to_rgb_tuple(surface)
+    br, bgg, bb = hex_to_rgb_tuple(bg)
+    fr, fg_c, fb = hex_to_rgb_tuple(fg)
+    mr, mg, mb = hex_to_rgb_tuple(muted)
+    pr, pg, pb = hex_to_rgb_tuple(primary)
+    secr, secg, secb = hex_to_rgb_tuple(secondary)
+
+    # Hyprlock configuration — clean Hyprlock syntax without hardcoded ## Pango spans
+    hyprlock = f"""\
+# J-RICE hyprlock config — AUTO-GENERATED by theme.py
+# Theme  : {theme['name']}
+# Accent : {accent['name']}
+
+$font = JetBrainsMono Nerd Font
+
+general {{
+    disable_loading_bar = false
+    hide_cursor         = true
+    grace               = 0
+    no_fade_in          = false
+}}
+
+background {{
+    monitor           =
+    path              = {wall_str}
+    color             = rgba({br}, {bgg}, {bb}, 1.0)
+    blur_passes       = 3
+    blur_size         = 6
+    brightness        = 0.72
+    contrast          = 0.90
+    vibrancy          = 0.16
+    vibrancy_darkness = 0.0
+}}
+
+input-field {{
+    monitor           =
+    size              = 300, 52
+    outline_thickness = 2
+    dots_size         = 0.25
+    dots_spacing      = 0.30
+    dots_center       = true
+    dots_rounding     = -1
+    outer_color       = rgba({pr}, {pg}, {pb}, 1.0)
+    inner_color       = rgba({sr}, {sg}, {sb}, 0.88)
+    font_color        = rgba({fr}, {fg_c}, {fb}, 1.0)
+    font_family       = $font
+    fade_on_empty     = false
+    placeholder_text  = <i>Enter password...</i>
+    hide_input        = false
+    rounding          = {rounding}
+    check_color       = rgba({secr}, {secg}, {secb}, 1.0)
+    fail_color        = rgba(243, 139, 168, 1.0)
+    fail_text         = <i>$FAIL ($ATTEMPTS)</i>
+    capslock_color    = rgba(224, 175, 104, 1.0)
+    position          = 0, -110
+    halign            = center
+    valign            = center
+}}
+
+label {{
+    monitor     =
+    text        = $TIME
+    color       = rgba({fr}, {fg_c}, {fb}, 0.95)
+    font_size   = 72
+    font_family = $font Bold
+    position    = 0, 170
+    halign      = center
+    valign      = center
+}}
+
+label {{
+    monitor     =
+    text        = cmd[update:60000] date +"%A, %d %B %Y"
+    color       = rgba({mr}, {mg}, {mb}, 0.95)
+    font_size   = 18
+    font_family = $font
+    position    = 0, 95
+    halign      = center
+    valign      = center
+}}
+
+label {{
+    monitor     =
+    text        = Locked ($USER)
+    color       = rgba({pr}, {pg}, {pb}, 0.90)
+    font_size   = 14
+    font_family = $font
+    position    = 0, -180
+    halign      = center
+    valign      = center
+}}
+"""
+    write_text(ROOT / "hypr" / "hyprlock.conf", hyprlock)
+
+
+def generate(
+    themes: dict,
+    palettes: dict,
+    state: dict,
+    path_prefix: str | None = None,
+) -> Path:
+    theme = themes[state["theme"]]
     accent = palettes[state["accent"]]
 
-    bg        = theme["background"]
-    surface   = theme["surface"]
-    fg        = theme["foreground"]
-    muted     = theme["muted"]
-    primary   = accent["primary"]
+    bg = theme["background"]
+    surface = theme["surface"]
+    fg = theme["foreground"]
+    muted = theme["muted"]
+    primary = accent["primary"]
     secondary = accent["secondary"]
-    rounding  = theme["rounding"]
-    gaps_in   = theme["gaps_in"]
-    gaps_out  = theme["gaps_out"]
-    blur      = str(theme["blur"]).lower()
+    rounding = theme["rounding"]
+    gaps_in = theme["gaps_in"]
+    gaps_out = theme["gaps_out"]
+    blur = str(theme["blur"]).lower()
 
-    # --- CSS variables only (imported by all component stylesheets) --------
+    # 1. CSS variables ONLY (Waybar/Wofi/SwayNC import this)
     css_vars = f"""\
 /* J-RICE theme variables — AUTO-GENERATED, do not hand-edit.
-   Component stylesheets import this file for colours.
+   Component stylesheets import this file; layout CSS is never overwritten.
    Theme  : {theme['name']}
    Accent : {accent['name']}
-   Generated by: ~/jrice/scripts/theme.py
 */
 @define-color background    {bg};
 @define-color surface       {surface};
@@ -98,15 +265,12 @@ def generate(themes, palettes, state):
 @define-color accent_alt    {secondary};
 @define-color accent_dim    alpha({primary}, 0.25);
 @define-color surface_dim   alpha({surface}, 0.85);
-@define-color surface_hover alpha({surface}, 0.9);
+@define-color surface_hover alpha({surface}, 0.95);
 """
     write_text(GENERATED_DIR / "theme-vars.css", css_vars)
-
-    # Also write a combined theme.css for any tool that wants the full set
-    # (keeping backwards compat with anything that read generated/theme.css)
     write_text(GENERATED_DIR / "theme.css", css_vars)
 
-    # --- Hyprland Lua theme module -----------------------------------------
+    # 2. Hyprland Lua theme module
     lua = f"""\
 -- J-RICE Hyprland theme module — AUTO-GENERATED by theme.py
 -- Theme  : {theme['name']}
@@ -114,7 +278,7 @@ def generate(themes, palettes, state):
 
 hl.config({{
     general = {{
-        gaps_in  = {gaps_in},
+        gaps_in = {gaps_in},
         gaps_out = {gaps_out},
         border_size = 2,
         resize_on_border = true,
@@ -132,18 +296,18 @@ hl.config({{
     }},
     decoration = {{
         rounding = {rounding},
-        active_opacity   = 1.0,
+        active_opacity = 1.0,
         inactive_opacity = 0.94,
         blur = {{
             enabled = {blur},
-            size    = 6,
-            passes  = 2,
+            size = 6,
+            passes = 2,
         }},
         shadow = {{
-            enabled      = true,
-            range        = 8,
+            enabled = true,
+            range = 8,
             render_power = 3,
-            color        = "rgba(00000066)",
+            color = "rgba(00000066)",
         }},
     }},
     animations = {{
@@ -153,8 +317,7 @@ hl.config({{
 """
     write_text(ROOT / "hypr" / "lua" / "theme.lua", lua)
 
-    # --- Kitty colour fragment (colours only, NOT kitty.conf layout) -------
-    # Full 16-colour ANSI palette derived from theme + accent
+    # 3. Kitty full 16-color palette fragment
     kitty = f"""\
 # J-RICE kitty colours — AUTO-GENERATED by theme.py
 # Theme  : {theme['name']}
@@ -166,23 +329,18 @@ selection_foreground    {bg}
 selection_background    {primary}
 cursor                  {primary}
 cursor_text_color       {bg}
-
-# URL underline
 url_color               {primary}
 
-# Borders
 active_border_color     {primary}
 inactive_border_color   {muted}
-bell_border_color        {accent["secondary"]}
+bell_border_color       {secondary}
 
-# Tabs
 active_tab_foreground   {fg}
 active_tab_background   {surface}
 inactive_tab_foreground {muted}
 inactive_tab_background {bg}
 tab_bar_background      {bg}
 
-# Normal colours
 color0  {bg}
 color1  #f7768e
 color2  #9ece6a
@@ -192,7 +350,6 @@ color5  #bb9af7
 color6  #7dcfff
 color7  {fg}
 
-# Bright colours
 color8  {muted}
 color9  #ff7a93
 color10 #b9f27c
@@ -204,158 +361,211 @@ color15 #ffffff
 """
     write_text(ROOT / "kitty" / "theme.conf", kitty)
 
-    # --- Active wallpaper selection ----------------------------------------
-    wall_state_path = ROOT / "state" / "wallpaper.json"
-    wall_state = {}
-    if wall_state_path.exists():
-        try:
-            wall_state = read_json(wall_state_path)
-        except Exception:
-            pass
-
-    wallpaper_dir = ROOT / "wallpapers" / state["theme"]
-    exts = {".jpg", ".jpeg", ".png", ".webp"}
-    papers = sorted(p for p in wallpaper_dir.iterdir()
-                    if p.is_file() and p.suffix.lower() in exts)
-    if not papers:
-        raise ValueError(f"No wallpapers found in {wallpaper_dir}")
-
-    idx = wall_state.get(state["theme"], 0)
-    idx = max(0, min(idx, len(papers) - 1))
-    active_wall = papers[idx]
-
-    # --- Hyprpaper config (points to a specific FILE) ----------------------
-    # Also preload all wallpapers in the theme dir for fast IPC switching
-    preloads = "\n".join(f"preload = {p}" for p in papers)
-    hyprpaper = f"""\
-# J-RICE hyprpaper config — AUTO-GENERATED by theme.py
-# Theme  : {theme['name']}
-ipc = true
-splash = false
-
-{preloads}
-
-wallpaper = ,{active_wall}
+    # 4. Qt5ct / Qt6ct custom palette fragment (saved in generated/ for portability)
+    qt_colors = f"""\
+[ColorScheme]
+active_colors=#ff{fg[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{muted[1:]}, #ff{fg[1:]}, #ff{fg[1:]}, #ff{fg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{primary[1:]}, #ff{bg[1:]}, #ff{primary[1:]}, #ff{secondary[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{fg[1:]}, #80{muted[1:]}
+disabled_colors=#ff{muted[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{muted[1:]}, #ff{muted[1:]}, #ff{muted[1:]}, #ff{muted[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{muted[1:]}, #ff{primary[1:]}, #ff{secondary[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{muted[1:]}, #80{muted[1:]}
+inactive_colors=#ff{fg[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{muted[1:]}, #ff{fg[1:]}, #ff{fg[1:]}, #ff{fg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{fg[1:]}, #ff{primary[1:]}, #ff{secondary[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{fg[1:]}, #80{muted[1:]}
 """
-    write_text(ROOT / "hypr" / "hyprpaper.conf", hyprpaper)
+    write_text(GENERATED_DIR / "qt-colors.conf", qt_colors)
 
-    # --- Hyprlock config (shows wallpaper + blur) --------------------------
-    hyprlock = f"""\
-# J-RICE hyprlock — AUTO-GENERATED partial (colours + wallpaper path)
-# Full layout is in hypr/hyprlock-layout.conf which sources this.
-
-general {{
-    disable_loading_bar = false
-    hide_cursor         = true
-    grace               = 0
-    no_fade_in          = false
-}}
-
-background {{
-    monitor      =
-    path         = {active_wall}
-    blur_passes  = 3
-    blur_size    = 7
-    brightness   = 0.7
-    noise        = 0.0117
-    contrast     = 0.8916
-    vibrancy     = 0.1696
-    vibrancy_darkness = 0.0
-}}
-
-input-field {{
-    monitor          =
-    size             = 300, 55
-    outline_thickness = 2
-    dots_size        = 0.26
-    dots_spacing     = 0.3
-    dots_center      = true
-    outer_color      = rgb({primary[1:]})
-    inner_color      = rgb({bg[1:]})
-    font_color       = rgb({fg[1:]})
-    fade_on_empty    = true
-    placeholder_text = <span foreground="##cdd6f4"><i>󰌾  Password...</i></span>
-    hide_input       = false
-    rounding         = 12
-    check_color      = rgb({primary[1:]})
-    fail_color       = rgb(f38ba8)
-    fail_text        = <i>$FAIL <b>($ATTEMPTS)</b></i>
-    position         = 0, -120
-    halign           = center
-    valign           = center
-}}
-
-label {{
-    monitor  =
-    text     = cmd[update:1000] echo "$(date +"%H:%M")"
-    color    = rgba({fg[1:]}ff)
-    font_size = 72
-    font_family = JetBrains Mono Bold
-    position = 0, 180
-    halign   = center
-    valign   = center
-}}
-
-label {{
-    monitor  =
-    text     = cmd[update:1000] echo "$(date +"%A, %d %B %Y")"
-    color    = rgba({fg[1:]}cc)
-    font_size = 18
-    font_family = JetBrains Mono
-    position = 0, 100
-    halign   = center
-    valign   = center
-}}
-"""
-    write_text(ROOT / "hypr" / "hyprlock.conf", hyprlock)
+    # 5. Active wallpaper -> hyprpaper.conf + hyprlock.conf
+    active_wall = resolve_active_wallpaper(state["theme"])
+    generate_wallpaper_configs(active_wall, theme, accent, path_prefix=path_prefix)
 
     return active_wall
 
 
-# ---------------------------------------------------------------------------
-# Post-apply: reload running daemons
-# ---------------------------------------------------------------------------
-
-def reload_daemons(active_wall: Path, state: dict):
-    """Signal running Waybar, swaync, hyprpaper to reload."""
-    cmds = [
-        # Reload Hyprland configuration (picks up new theme.lua)
-        ["hyprctl", "reload"],
-        # Restart Waybar
-        ["bash", "-c", "pkill -x waybar; sleep 0.3; waybar &"],
-        # Restart swaync
-        ["bash", "-c", "pkill -x swaync; sleep 0.3; swaync &"],
-        # Apply wallpaper via IPC (after hyprpaper has restarted)
-        ["bash", "-c", f"sleep 1; hyprctl hyprpaper wallpaper \",{active_wall}\""],
-    ]
-    for cmd in cmds:
-        try:
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except FileNotFoundError:
-            pass  # hyprctl not available outside Hyprland session — that's OK
+def _run(cmd: list[str], timeout: float = 5.0) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
+def _proc_running(name: str) -> bool:
+    if not shutil.which("pgrep"):
+        return False
+    res = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True)
+    return res.returncode == 0
+
+
+def _restart_detached(name: str, args: list[str], wait_sec: float = 0.6) -> tuple[str, str]:
+    """Stop existing process, start detached, and verify it stays alive."""
+    if not shutil.which(name):
+        return ("SKIP", f"{name} not installed")
+
+    if _proc_running(name):
+        subprocess.run(["pkill", "-x", name], capture_output=True)
+        for _ in range(15):
+            if not _proc_running(name):
+                break
+            time.sleep(0.1)
+
+    log_file = tempfile.NamedTemporaryFile(
+        prefix=f"jrice-{name}-", suffix=".log", delete=False, mode="w+"
+    )
+    try:
+        proc = subprocess.Popen(
+            [name, *args],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        time.sleep(wait_sec)
+        rc = proc.poll()
+        if rc is not None:
+            log_file.flush()
+            log_file.seek(0)
+            err = log_file.read().strip().splitlines()
+            tail = " | ".join(err[-3:]) if err else f"exit code {rc}"
+            return ("FAIL", f"exited immediately ({tail})")
+        return ("OK", f"restarted (pid {proc.pid})")
+    except Exception as exc:
+        return ("FAIL", str(exc))
+    finally:
+        log_file.close()
+
+
+def apply_gtk_qt_settings() -> tuple[str, str]:
+    """Update GTK gsettings and Qt color files without overriding XFCE."""
+    if not sys.platform.startswith("linux"):
+        return ("SKIP", f"GTK/Qt reload skipped on {sys.platform}")
+
+    notes = []
+    status = "OK"
+
+    if shutil.which("gsettings"):
+        settings = [
+            ("org.gnome.desktop.interface", "color-scheme", "prefer-dark"),
+            ("org.gnome.desktop.interface", "gtk-theme", "Adwaita-dark"),
+            ("org.gnome.desktop.interface", "icon-theme", "Papirus-Dark"),
+        ]
+        failed = []
+        for schema, key, val in settings:
+            res = _run(["gsettings", "set", schema, key, val], timeout=3.0)
+            if res.returncode != 0:
+                failed.append(f"{key}: {res.stderr.strip() or res.returncode}")
+        if failed:
+            status = "WARN"
+            notes.append("gsettings partial: " + "; ".join(failed))
+        else:
+            notes.append("gsettings updated")
+    else:
+        notes.append("gsettings missing")
+        status = "WARN"
+
+    qt_src = GENERATED_DIR / "qt-colors.conf"
+    if qt_src.exists():
+        for qt_dir in [Path.home() / ".config" / "qt5ct" / "colors",
+                       Path.home() / ".config" / "qt6ct" / "colors"]:
+            try:
+                qt_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(qt_src, qt_dir / "jrice.conf")
+            except OSError as exc:
+                status = "WARN"
+                notes.append(f"{qt_dir.parent.name}: {exc}")
+        notes.append("qt5ct/qt6ct palette synced")
+
+    return (status, ", ".join(notes))
+
+
+def reload_daemons(active_wall: Path) -> list[tuple[str, str, str]]:
+    """
+    Reload running desktop daemons synchronously and return [(name, status, detail)].
+    Statuses: OK, WARN, FAIL, SKIP.
+    """
+    results: list[tuple[str, str, str]] = []
+    in_hypr = bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
+
+    if not in_hypr:
+        results.append((
+            "session",
+            "SKIP",
+            "HYPRLAND_INSTANCE_SIGNATURE not set (not inside active Hyprland session)",
+        ))
+        results.append(("gtk/qt", *apply_gtk_qt_settings()))
+        return results
+
+    # 1. Hyprland config reload
+    if shutil.which("hyprctl"):
+        res = _run(["hyprctl", "reload"], timeout=5.0)
+        out = (res.stdout + " " + res.stderr).strip()
+        if res.returncode != 0 or "err" in out.lower() or "invalid" in out.lower():
+            results.append(("hyprland", "FAIL", out or f"exit {res.returncode}"))
+        else:
+            err_check = _run(["hyprctl", "configerrors"], timeout=3.0)
+            cfg_errs = err_check.stdout.strip()
+            if err_check.returncode == 0 and cfg_errs and "no config errors" not in cfg_errs.lower():
+                results.append(("hyprland", "WARN", f"reloaded with configerrors: {cfg_errs}"))
+            else:
+                results.append(("hyprland", "OK", out or "reloaded"))
+    else:
+        results.append(("hyprland", "FAIL", "hyprctl not found"))
+
+    # 2. Waybar
+    results.append(("waybar", *_restart_detached("waybar", [])))
+
+    # 3. SwayNC (prefer live IPC reload; fallback to restart)
+    if shutil.which("swaync-client") and _proc_running("swaync"):
+        r1 = _run(["swaync-client", "-R"], timeout=3.0)
+        r2 = _run(["swaync-client", "-rs"], timeout=3.0)
+        if r1.returncode == 0 and r2.returncode == 0:
+            results.append(("swaync", "OK", "reloaded config + CSS via swaync-client"))
+        else:
+            results.append(("swaync", *_restart_detached("swaync", [])))
+    else:
+        results.append(("swaync", *_restart_detached("swaync", [])))
+
+    # 4. Hyprpaper + active wallpaper IPC
+    try:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import wallpaper as wp  # noqa: E402
+        msg = wp.apply_wallpaper(active_wall, dry_run=False, sync_configs=False)
+        results.append(("hyprpaper", "OK", msg))
+    except Exception as exc:
+        results.append(("hyprpaper", "FAIL", str(exc)))
+
+    # 5. Kitty live color reload
+    if _proc_running("kitty"):
+        res = _run(["pkill", "-SIGUSR1", "-x", "kitty"], timeout=3.0)
+        if res.returncode == 0:
+            results.append(("kitty", "OK", "sent SIGUSR1 to running kitty instances"))
+        else:
+            results.append(("kitty", "WARN", res.stderr.strip() or f"pkill exit {res.returncode}"))
+    else:
+        results.append(("kitty", "SKIP", "no running kitty process"))
+
+    # 6. GTK / Qt
+    results.append(("gtk/qt", *apply_gtk_qt_settings()))
+
+    return results
+
 
 def main():
     parser = argparse.ArgumentParser(description="J-RICE theme manager")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("status")
-    sub.add_parser("reload")
+
+    reload_cmd = sub.add_parser("reload")
+    reload_cmd.add_argument("--no-reload", action="store_true",
+                            help="Generate config files only; do not signal running daemons")
+    reload_cmd.add_argument("--path-prefix", default=None,
+                            help="Override root path written into generated hyprpaper/hyprlock configs")
 
     set_cmd = sub.add_parser("set")
-    set_cmd.add_argument("--theme",  choices=["hyde", "cyberpunk", "minimal", "tokyo-night"])
+    set_cmd.add_argument("--theme", choices=["hyde", "cyberpunk", "minimal", "tokyo-night"])
     set_cmd.add_argument("--accent", choices=["purple", "blue", "pink", "green"])
+    set_cmd.add_argument("--no-reload", action="store_true",
+                         help="Generate config files only; do not signal running daemons")
+    set_cmd.add_argument("--path-prefix", default=None,
+                         help="Override root path written into generated hyprpaper/hyprlock configs")
 
     args = parser.parse_args()
     themes, palettes, state = load_settings()
 
     if args.command == "status":
-        print(f"Theme  : {themes[state['theme']]['name']}")
-        print(f"Accent : {palettes[state['accent']]['name']}")
+        print(f"Theme  : {themes[state['theme']]['name']} ({state['theme']})")
+        print(f"Accent : {palettes[state['accent']]['name']} ({state['accent']})")
         return
 
     if args.command == "set":
@@ -365,23 +575,27 @@ def main():
             state["accent"] = args.accent
         write_text(STATE_FILE, json.dumps(state, indent=4))
 
-    # Both 'set' and 'reload' run the generator
-    active_wall = generate(themes, palettes, state)
-    reload_daemons(active_wall, state)
+    active_wall = generate(themes, palettes, state, path_prefix=args.path_prefix)
 
-    print("✓ Theme applied.")
+    print("Generated theme configs:")
     print(f"  Theme     : {themes[state['theme']]['name']}")
     print(f"  Accent    : {palettes[state['accent']]['name']}")
     print(f"  Wallpaper : {active_wall.name}")
-    print("  Generated :")
-    for f in [
-        "generated/theme-vars.css",
-        "hypr/lua/theme.lua",
-        "kitty/theme.conf",
-        "hypr/hyprpaper.conf",
-        "hypr/hyprlock.conf",
-    ]:
-        print(f"    {f}")
+
+    if args.no_reload:
+        print("Daemon reload skipped (--no-reload).")
+        return
+
+    results = reload_daemons(active_wall)
+    print("Daemon reload results:")
+    has_failure = False
+    for name, status, detail in results:
+        print(f"  [{status:4s}] {name:10s} - {detail}")
+        if status == "FAIL":
+            has_failure = True
+
+    if has_failure:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

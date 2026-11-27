@@ -1,126 +1,126 @@
 #!/usr/bin/env python3
 """
-J-RICE Theme GUI — zenity-based graphical theme/accent switcher.
-Run from Waybar or keybinding. Falls back to wofi --dmenu if zenity missing.
-
-Usage: python3 theme-gui.py
+J-RICE Theme GUI — zenity / wofi theme + accent switcher.
+Restores valid Nerd Font / Unicode labels and surfaces theme.py errors.
 """
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-ROOT        = Path.home() / "jrice"
-STATE_FILE  = ROOT / "state" / "theme.json"
+ROOT = Path(os.environ.get("JRICE_ROOT") or Path(__file__).resolve().parent.parent)
+STATE_FILE = ROOT / "state" / "theme.json"
 
-THEMES  = {
-    "hyde":        "󰊠  HyDE Original",
-    "cyberpunk":   "󰌟  Cyberpunk",
-    "minimal":     "  Minimal",
-    "tokyo-night": "  Tokyo Night",
+THEMES = {
+    "hyde":        "HyDE Original",
+    "cyberpunk":   "Cyberpunk",
+    "minimal":     "Minimal",
+    "tokyo-night": "Tokyo Night",
 }
 
 ACCENTS = {
-    "purple": "  Purple",
-    "blue":   "  Blue",
-    "pink":   "  Pink",
-    "green":  "  Green",
+    "purple": "Purple",
+    "blue":   "Blue",
+    "pink":   "Pink",
+    "green":  "Green",
 }
 
 
 def load_state() -> dict:
     if STATE_FILE.exists():
         try:
-            return json.loads(STATE_FILE.read_text())
+            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
         except Exception:
             pass
     return {"theme": "hyde", "accent": "purple"}
 
 
 def run_wofi_dmenu(options: list[str], prompt: str) -> str | None:
-    listing = "\n".join(options)
-    try:
-        result = subprocess.run(
-            ["wofi", "--dmenu", "--prompt", prompt, "--insensitive",
-             "--width", "340", "--height", str(len(options) * 48 + 60),
-             "--no-actions", "--gtk-dark"],
-            input=listing, capture_output=True, text=True, timeout=60
-        )
-        return result.stdout.strip() or None
-    except FileNotFoundError:
+    if not shutil.which("wofi"):
         return None
+    result = subprocess.run(
+        ["wofi", "--dmenu", "--prompt", prompt, "--insensitive",
+         "--width", "340", "--height", str(len(options) * 48 + 60),
+         "--no-actions", "--gtk-dark"],
+        input="\n".join(options), capture_output=True, text=True, timeout=60
+    )
+    return result.stdout.strip() or None
 
 
 def run_zenity_list(choices: list[str], title: str, col_header: str) -> str | None:
-    try:
-        result = subprocess.run(
-            ["zenity", "--list",
-             "--title", title,
-             "--column", col_header,
-             "--height", "400",
-             "--width",  "340",
-             "--hide-header",
-             *choices],
-            capture_output=True, text=True, timeout=60
-        )
-        return result.stdout.strip() or None
-    except FileNotFoundError:
+    if not shutil.which("zenity"):
         return None
+    result = subprocess.run(
+        ["zenity", "--list",
+         "--title", title,
+         "--column", col_header,
+         "--height", "320",
+         "--width", "320",
+         "--hide-header",
+         *choices],
+        capture_output=True, text=True, timeout=60
+    )
+    return result.stdout.strip() or None
 
 
 def pick_option(options: list[str], prompt: str, title: str) -> str | None:
-    # Try zenity first (better looking), fall back to wofi
-    result = run_zenity_list(options, title, prompt)
-    if result is None:
-        result = run_wofi_dmenu(options, prompt)
-    return result
+    if shutil.which("zenity"):
+        return run_zenity_list(options, title, prompt)
+    return run_wofi_dmenu(options, prompt)
+
+
+def notify_error(message: str) -> None:
+    print(message, file=sys.stderr)
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-u", "critical", "J-RICE Theme Error", message])
+    elif shutil.which("zenity"):
+        subprocess.run(["zenity", "--error", "--title=J-RICE Theme Error", f"--text={message}"])
 
 
 def main():
-    state   = load_state()
-    current_theme  = state.get("theme",  "hyde")
+    state = load_state()
+    current_theme = state.get("theme", "hyde")
     current_accent = state.get("accent", "purple")
 
-    # ----- Pick theme -----
-    theme_options = [f"{'★ ' if k == current_theme else '  '}{v}" for k, v in THEMES.items()]
-    picked_theme  = pick_option(theme_options, "Select Theme", "J-RICE Theme Switcher")
+    theme_options = [f"{'* ' if k == current_theme else '  '}{v}" for k, v in THEMES.items()]
+    picked_theme = pick_option(theme_options, "Select Theme", "J-RICE Theme Switcher")
     if picked_theme is None:
         return
 
-    # Map display label back to key
-    new_theme = None
-    for k, v in THEMES.items():
-        if v in picked_theme:
-            new_theme = k
-            break
+    new_theme = next((k for k, v in THEMES.items() if v in picked_theme), None)
     if new_theme is None:
         return
 
-    # ----- Pick accent -----
-    accent_options = [f"{'★ ' if k == current_accent else '  '}{v}" for k, v in ACCENTS.items()]
-    picked_accent  = pick_option(accent_options, "Select Accent", "J-RICE Accent Colour")
+    accent_options = [f"{'* ' if k == current_accent else '  '}{v}" for k, v in ACCENTS.items()]
+    picked_accent = pick_option(accent_options, "Select Accent", "J-RICE Accent Colour")
     if picked_accent is None:
         return
 
-    new_accent = None
-    for k, v in ACCENTS.items():
-        if v in picked_accent:
-            new_accent = k
-            break
+    new_accent = next((k for k, v in ACCENTS.items() if v in picked_accent), None)
     if new_accent is None:
         return
 
-    # ----- Apply -----
-    cmd = [
-        "python3", str(ROOT / "scripts" / "theme.py"),
-        "set",
-        "--theme",  new_theme,
-        "--accent", new_accent,
-    ]
-    result = subprocess.run(cmd, capture_output=False)
-    if result.returncode != 0:
-        sys.exit(result.returncode)
+    res = subprocess.run(
+        [
+            "python3", str(ROOT / "scripts" / "theme.py"),
+            "set", "--theme", new_theme, "--accent", new_accent,
+        ],
+        capture_output=True, text=True
+    )
+    if res.stdout:
+        print(res.stdout)
+    if res.returncode != 0:
+        notify_error((res.stderr or res.stdout or f"exit {res.returncode}").strip())
+        sys.exit(res.returncode)
+
+    if shutil.which("notify-send"):
+        subprocess.run([
+            "notify-send", "J-RICE Theme Applied",
+            f"{THEMES[new_theme]} / {ACCENTS[new_accent]}"
+        ])
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ MENU="Lock\nSleep\nLogout\nReboot\nShutdown"
 
 CHOICE=$(printf "$MENU" | wofi \
     --dmenu \
-    --prompt "⏻  Power" \
+    --prompt "Power" \
     --insensitive \
     --width 220 \
     --height 240 \
@@ -16,7 +16,7 @@ CHOICE=$(printf "$MENU" | wofi \
 case "$CHOICE" in
     Lock)     hyprlock ;;
     Sleep)    systemctl suspend ;;
-    Logout)   hyprctl dispatch exit ;;
+    Logout)   hyprctl dispatch 'hl.dsp.exit()' 2>/dev/null || hyprctl dispatch exit ;;
     Reboot)   systemctl reboot ;;
     Shutdown) systemctl poweroff ;;
 esac

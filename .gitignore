@@ -1,0 +1,4 @@
+__pycache__/
+*.py[cod]
+backups/deploy-backup-*
+wallpapers-hyde-official/

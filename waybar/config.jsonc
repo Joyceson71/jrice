@@ -1,11 +1,10 @@
 {
-    // J-RICE Waybar configuration — HyDE-inspired
-    // Designed for 1366×768 screens; works on any resolution.
+    // J-RICE Waybar configuration — HyDE-inspired, tuned for 1366x768+
     "layer": "top",
     "position": "top",
-    "height": 44,
+    "height": 36,
     "spacing": 0,
-    "margin-top": 6,
+    "margin-top": 4,
     "margin-left": 8,
     "margin-right": 8,
 
@@ -30,10 +29,6 @@
         "custom/power"
     ],
 
-    // -------------------------------------------------------------------------
-    // Left modules
-    // -------------------------------------------------------------------------
-
     "hyprland/workspaces": {
         "format": "{icon}",
         "format-icons": {
@@ -46,7 +41,7 @@
             "7": "7",
             "8": "8",
             "9": "9",
-            "active": "",
+            "active": "󰮯",
             "default": "○",
             "urgent": "●"
         },
@@ -62,79 +57,72 @@
     },
 
     "hyprland/window": {
-        "format": "  {title}",
-        "max-length": 40,
+        "format": "󰖯 {title}",
+        "max-length": 22,
         "separate-outputs": true,
         "rewrite": {
-            "(.*) — Mozilla Firefox": " $1",
+            "(.*) — Mozilla Firefox": "󰈹 $1",
+            "(.*) - Thunar": "󰝰 $1",
             "(.*) — Thunar": "󰝰 $1",
-            "kitty": " kitty",
+            "kitty": "󰄍 kitty",
             "": ""
         }
     },
 
-    // -------------------------------------------------------------------------
-    // Center modules
-    // -------------------------------------------------------------------------
-
     "clock": {
-        "format": "󰥔  {:%a %d %b   %H:%M}",
-        "tooltip-format": "<span font='JetBrains Mono 12'>{calendar}</span>",
+        "format": "󰥔 {:%a %d %b  %H:%M}",
+        "tooltip-format": "<tt><small>{calendar}</small></tt>",
         "calendar": {
-            "mode"          : "year",
-            "mode-mon-col"  : 3,
-            "weeks-pos"     : "right",
-            "on-scroll"     : 1,
+            "mode": "year",
+            "mode-mon-col": 3,
+            "weeks-pos": "right",
+            "on-scroll": 1,
             "format": {
-                "months":     "<span color='#c0caf5'><b>{}</b></span>",
-                "days":       "<span color='#9aa5ce'>{}</span>",
-                "weeks":      "<span color='#7aa2f7'>W{}</span>",
-                "weekdays":   "<span color='#bb9af7'><b>{}</b></span>",
-                "today":      "<span color='#f7768e'><b>{}</b></span>"
+                "months": "<span color='#c0caf5'><b>{}</b></span>",
+                "days": "<span color='#9aa5ce'>{}</span>",
+                "weeks": "<span color='#7aa2f7'>W{}</span>",
+                "weekdays": "<span color='#bb9af7'><b>{}</b></span>",
+                "today": "<span color='#f7768e'><b><u>{}</u></b></span>"
             }
         },
-        "interval": 1
+        "interval": 10
     },
-
-    // -------------------------------------------------------------------------
-    // Right modules
-    // -------------------------------------------------------------------------
 
     "cpu": {
         "interval": 3,
-        "format": "󰍛  {usage}%",
+        "format": "󰍛 {usage}%",
         "tooltip-format": "CPU: {usage}%\nLoad: {load}",
         "on-click": "kitty --title='System Monitor' htop"
     },
 
     "memory": {
         "interval": 5,
-        "format": "󰓅  {percentage}%",
+        "format": "󰓅 {percentage}%",
         "tooltip-format": "RAM: {used:0.1f}G / {total:0.1f}G\nSwap: {swapUsed:0.1f}G / {swapTotal:0.1f}G",
         "on-click": "kitty --title='System Monitor' htop"
     },
 
     "network": {
-        // "interface": "wlan0",   // Uncomment and set your interface if auto-detect fails
         "interval": 5,
-        "format-wifi": "󰤨  {essid} {signalStrength}%",
-        "format-ethernet": "󰈀  {ipaddr}",
-        "format-disconnected": "󰤭  Offline",
-        "format-linked": "󰈀  {ifname} (no IP)",
-        "tooltip-format-wifi": "{essid}\nStrength: {signalStrength}%\nFreq: {frequency}MHz\n↑ {bandwidthUpBytes}  ↓ {bandwidthDownBytes}",
-        "tooltip-format-ethernet": "{ifname}\nIP: {ipaddr}/{cidr}\n↑ {bandwidthUpBytes}  ↓ {bandwidthDownBytes}",
+        "format-wifi": "󰤨 {signalStrength}%",
+        "format-ethernet": "󰈀 LAN",
+        "format-disconnected": "󰤭 Off",
+        "format-linked": "󰈀 Link",
+        "tooltip-format-wifi": "{essid} ({ifname})\nSignal: {signalStrength}% ({frequency}MHz)\nIP: {ipaddr}/{cidr}\nUp: {bandwidthUpBytes}  Down: {bandwidthDownBytes}",
+        "tooltip-format-ethernet": "{ifname}\nIP: {ipaddr}/{cidr}\nUp: {bandwidthUpBytes}  Down: {bandwidthDownBytes}",
+        "tooltip-format-disconnected": "Network disconnected",
         "on-click": "nm-connection-editor"
     },
 
     "pulseaudio": {
-        "format": "{icon}  {volume}%",
-        "format-muted": "󰖁  Muted",
+        "format": "{icon} {volume}%",
+        "format-muted": "󰖁 Mute",
         "format-icons": {
             "default": ["󰕿", "󰖀", "󰕾"],
             "headphone": "󰋋",
             "headset": "󰋎",
-            "phone": "",
-            "portable": "",
+            "phone": "󰄜",
+            "portable": "󰦧",
             "car": "󰄋"
         },
         "scroll-step": 3,
@@ -144,41 +132,39 @@
     },
 
     "backlight": {
-        "device": "amdgpu_bl0",
-        "format": "󰃞  {percent}%",
-        "format-icons": ["󰃞", "󰃝", "󰃠"],
+        "format": "{icon} {percent}%",
+        "format-icons": ["󰃞", "󰃝", "󰃟", "󰃠"],
         "tooltip-format": "Brightness: {percent}%",
-        "on-scroll-up":   "brightnessctl set 5%+",
+        "on-scroll-up": "brightnessctl set 5%+",
         "on-scroll-down": "brightnessctl set 5%-"
     },
 
     "battery": {
-        "bat": "BAT0",
         "interval": 30,
         "states": {
-            "full":     95,
-            "good":     75,
-            "warning":  30,
+            "full": 95,
+            "good": 75,
+            "warning": 30,
             "critical": 15
         },
-        "format": "{icon}  {capacity}%",
-        "format-charging": "󰂄  {capacity}%",
-        "format-plugged":  "󰁹  {capacity}%",
-        "format-full":     "󰁹  Full",
+        "format": "{icon} {capacity}%",
+        "format-charging": "󰂄 {capacity}%",
+        "format-plugged": "󰚥 {capacity}%",
+        "format-full": "󰁹 Full",
         "format-icons": ["󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"],
-        "tooltip-format": "Battery: {capacity}%\nStatus: {status}\nTime: {time}"
+        "tooltip-format": "Battery: {capacity}%\nStatus: {status}\n{timeTo}"
     },
 
     "custom/theme": {
-        "format": "  Theme",
+        "format": "󰏘",
         "tooltip": true,
-        "tooltip-format": "Open theme switcher",
+        "tooltip-format": "Left click: Theme Switcher\nRight click: Wallpaper Gallery",
         "on-click": "python3 $HOME/jrice/scripts/theme-gui.py",
-        "on-click-right": "python3 $HOME/jrice/scripts/theme.py reload"
+        "on-click-right": "python3 $HOME/jrice/scripts/wallpaper.py gallery"
     },
 
     "tray": {
-        "icon-size": 16,
+        "icon-size": 15,
         "spacing": 6,
         "show-passive-items": true
     },
