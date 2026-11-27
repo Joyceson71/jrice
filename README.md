@@ -70,7 +70,7 @@ Hyprland
 ## Architecture
 
 ### Non-destructive Theme System (`scripts/theme.py`)
-`theme.py` writes only generated color fragments and never overwrites hand-crafted component CSS:
+`theme.py` validates inputs upfront, writes atomically via temp-file replace, and never overwrites hand-crafted component CSS:
 
 ```text
 scripts/theme.py set --theme THEME --accent ACCENT
@@ -81,6 +81,8 @@ scripts/theme.py set --theme THEME --accent ACCENT
   ├── hypr/hyprpaper.conf        (Hyprpaper 0.8+ wallpaper {} block)
   └── hypr/hyprlock.conf         (Wallpaper backdrop, clock, date, input-field)
 ```
+
+`scripts/deploy.sh` also creates `~/.config/jrice -> <repo>` and backs up any existing non-symlink files while preserving their directory structure, with automatic `ERR` rollback if deployment fails midway.
 
 When run inside an active Hyprland session (`HYPRLAND_INSTANCE_SIGNATURE` set), `theme.py` reloads each daemon synchronously and reports `[OK]` / `[WARN]` / `[FAIL]` / `[SKIP]` per component (`hyprland`, `waybar`, `swaync`, `hyprpaper`, `kitty`, `gtk/qt`), returning exit code `1` on reload failure.
 

@@ -6,6 +6,8 @@
 
 set -u
 
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+
 echo "============================================="
 echo " J-RICE Super Key & Hyprland Session Audit"
 echo "============================================="
@@ -22,7 +24,6 @@ fi
 
 if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
     echo "ERROR: Not inside an active Hyprland session (HYPRLAND_INSTANCE_SIGNATURE is unset)."
-    echo "Switch to your Hyprland TTY/session and run this inside Kitty."
     exit 1
 fi
 
@@ -34,8 +35,8 @@ echo "--- 2. Config Errors (hyprctl configerrors) ---"
 hyprctl configerrors 2>&1 || true
 echo ""
 
-echo "--- 3. Symlink Check (~/.config/hypr) ---"
-ls -la "$HOME/.config/hypr/" "$HOME/.config/hypr/lua/" 2>&1 || true
+echo "--- 3. Symlink Check ($CONFIG/hypr) ---"
+ls -la "$CONFIG/hypr/" "$CONFIG/hypr/lua/" 2>&1 || true
 echo ""
 
 echo "--- 4. Registered SUPER Keybindings (modmask 64+) ---"
@@ -57,7 +58,7 @@ fi
 echo ""
 
 echo "--- 6. Hyprland Log Errors (Lua / Bind / Input) ---"
-LOG_FILE=$(find "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr" "$HOME/.cache/hyprland" -name "hyprland.log" 2>/dev/null | head -n 1)
+LOG_FILE=$(find "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr" "$HOME/.cache/hyprland" -name "hyprland.log" 2>/dev/null | head -n 1 || true)
 if [ -n "$LOG_FILE" ]; then
     echo "Log: $LOG_FILE"
     grep -iE "lua|error|warn|bind|super|xkb" "$LOG_FILE" | tail -n 30 || true
@@ -66,17 +67,15 @@ else
 fi
 echo ""
 
-echo "--- 7. Portal & D-Bus Check ---"
-ps aux | grep -E "xdg-desktop-portal|polkit-gnome|waybar|hyprpaper|swaync|hypridle" | grep -v grep || true
+echo "--- 7. Portal & Daemon Check ---"
+ps -u "$(id -u)" -o pid,comm,args | grep -E "xdg-desktop-portal|polkit-gnome|waybar|hyprpaper|swaync|hypridle" || true
+[ -f "${XDG_RUNTIME_DIR:-/tmp}/jrice-session-init.log" ] && tail -n 25 "${XDG_RUNTIME_DIR:-/tmp}/jrice-session-init.log" || true
 echo ""
 
 echo "--- 8. Interactive Key Event Check ---"
 if command -v wev >/dev/null 2>&1; then
     echo "Run 'wev -f wl_keyboard:key' in Kitty and press your physical Super/Win key."
-    echo "Look for: sym: Super_L (or Super_R). If you see Alt_L, Meta_L, or nothing:"
-    echo "  - Laptop Win-Lock / Fn+Win toggle may be disabling Super"
-    echo "  - VirtualBox/VMware host key may be grabbing Super"
-    echo "  - Check kb_options in hypr/hyprland.lua"
+    echo "Look for: sym: Super_L (or Super_R)."
 else
     echo "Install 'wev' (sudo apt install wev) to inspect raw Wayland key events."
 fi

@@ -3,11 +3,12 @@
 J-RICE Graphical Wallpaper Gallery (GTK3 + GdkPixbuf).
 
 Displays cached 16:9 image thumbnails in a responsive grid styled with the active
-J-RICE theme, with search filtering, theme tabs, keyboard navigation, and live preview.
+J-RICE theme, with search filtering, theme tabs, keyboard navigation, and active badge.
 
-Outputs the chosen absolute wallpaper path on stdout and exits 0.
-Exits 2 if GTK3 (PyGObject) is unavailable so wallpaper.py can fall back to Wofi thumbnails.
-Exits 1 on cancel.
+Exit codes:
+  0 -> prints selected wallpaper absolute path on stdout
+  1 -> user cancelled / closed window (no changes made)
+  2 -> GTK3 / PyGObject unavailable (wallpaper.py falls back to Wofi thumbnails)
 """
 
 import argparse
@@ -15,6 +16,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 try:
@@ -31,7 +33,6 @@ ROOT = Path(os.environ.get("JRICE_ROOT") or Path(__file__).resolve().parent.pare
 THEMES_FILE = ROOT / "themes" / "catalog.json"
 PALETTES_FILE = ROOT / "palettes" / "catalog.json"
 THEME_STATE_FILE = ROOT / "state" / "theme.json"
-WALL_STATE_FILE = ROOT / "state" / "wallpaper.json"
 THUMB_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "jrice" / "thumbs"
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 THUMB_W, THUMB_H = 260, 146
@@ -62,14 +63,25 @@ def ensure_thumbnail(img_path: Path) -> Path:
         pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
             str(img_path), THUMB_W, THUMB_H, False
         )
-        pixbuf.savev(str(thumb), "jpeg", ["quality"], ["88"])
-        return thumb
+        fd, tmp_name = tempfile.mkstemp(prefix=".thumb-", suffix=".jpg", dir=str(THUMB_CACHE))
+        os.close(fd)
+        try:
+            pixbuf.savev(tmp_name, "jpeg", ["quality"], ["88"])
+            os.replace(tmp_name, thumb)
+            return thumb
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
     except Exception:
-        return img_path
+        pass
+    return img_path
 
 
 class WallpaperGallery(Gtk.Window):
     def __init__(self, initial_theme: str, active_wall: Path | None):
+        GLib.set_prgname("jrice-wallpaper-gallery")
         super().__init__(title="J-RICE Wallpaper Gallery")
         self.selected_path: Path | None = None
         self.current_filter_theme = initial_theme
@@ -86,6 +98,7 @@ class WallpaperGallery(Gtk.Window):
 
         self.set_default_size(940, 560)
         self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_wmclass("jrice-wallpaper-gallery", "jrice-wallpaper-gallery")
         self.set_role("jrice-wallpaper-gallery")
         self.apply_css(t, p)
 
@@ -96,13 +109,14 @@ class WallpaperGallery(Gtk.Window):
         root_box.set_margin_end(14)
         self.add(root_box)
 
-        # Header bar with theme switcher + search
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         root_box.pack_start(header, False, False, 0)
 
         self.theme_combo = Gtk.ComboBoxText()
-        self.theme_keys = [initial_theme] + [k for k in ["hyde", "cyberpunk", "minimal", "tokyo-night"] if k != initial_theme] + ["all"]
-        for k in self.theme_keys:
+        ordered_themes = [initial_theme] + [
+            k for k in ("hyde", "cyberpunk", "minimal", "tokyo-night") if k != initial_theme
+        ] + ["all"]
+        for k in ordered_themes:
             label = "All Themes" if k == "all" else themes.get(k, {}).get("name", k)
             self.theme_combo.append(k, label)
         self.theme_combo.set_active_id(initial_theme)
@@ -114,12 +128,15 @@ class WallpaperGallery(Gtk.Window):
         self.search.connect("search-changed", self.on_filter_changed)
         header.pack_start(self.search, True, True, 0)
 
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: self.close())
+        header.pack_end(cancel_btn, False, False, 0)
+
         apply_btn = Gtk.Button(label="Apply Selected")
         apply_btn.get_style_context().add_class("suggested-action")
         apply_btn.connect("clicked", self.on_apply_clicked)
         header.pack_end(apply_btn, False, False, 0)
 
-        # Scrollable thumbnail FlowBox
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         root_box.pack_start(scroll, True, True, 0)
@@ -210,6 +227,15 @@ class WallpaperGallery(Gtk.Window):
                     items.append((tkey, p))
         return items
 
+    @staticmethod
+    def _same_path(a: Path | None, b: Path | None) -> bool:
+        if a is None or b is None:
+            return False
+        try:
+            return a.resolve() == b.resolve()
+        except OSError:
+            return str(a) == str(b)
+
     def populate(self):
         for child in self.flow.get_children():
             self.flow.remove(child)
@@ -226,10 +252,10 @@ class WallpaperGallery(Gtk.Window):
                 img = Gtk.Image.new_from_icon_name("image-x-generic", Gtk.IconSize.DIALOG)
             card.pack_start(img, False, False, 0)
 
-            is_active = self.active_wall is not None and path.resolve() == self.active_wall.resolve()
+            is_active = self._same_path(path, self.active_wall)
             prefix = "★ " if is_active else ""
             caption = Gtk.Label(label=f"{prefix}{path.name}")
-            caption.set_ellipsize(3)  # PANGO_ELLIPSIZE_END
+            caption.set_ellipsize(3)
             caption.set_max_width_chars(28)
             if is_active:
                 caption.get_style_context().add_class("wall-active")
@@ -245,11 +271,12 @@ class WallpaperGallery(Gtk.Window):
             self.flow.add(child)
 
         self.flow.show_all()
-        self.status_lbl.set_text(f"{len(items)} wallpaper(s) — Enter or double-click to apply, Esc to close")
+        self.status_lbl.set_text(
+            f"{len(items)} wallpaper(s) — Enter or double-click to apply, Esc to cancel"
+        )
 
-        # Select active wallpaper if visible
         for child in self.flow.get_children():
-            if self.active_wall and child.wall_path.resolve() == self.active_wall.resolve():
+            if self._same_path(child.wall_path, self.active_wall):
                 self.flow.select_child(child)
                 break
 
@@ -259,7 +286,7 @@ class WallpaperGallery(Gtk.Window):
     def accept_child(self, child):
         if child is not None and hasattr(child, "wall_path"):
             self.selected_path = child.wall_path
-            self.destroy()
+            self.close()
 
     def on_child_activated(self, _flow, child):
         self.accept_child(child)
@@ -271,7 +298,8 @@ class WallpaperGallery(Gtk.Window):
 
     def on_key_press(self, _widget, event):
         if event.keyval == Gdk.KEY_Escape:
-            self.destroy()
+            self.selected_path = None
+            self.close()
             return True
         if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not self.search.has_focus():
             selected = self.flow.get_selected_children()

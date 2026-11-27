@@ -1,38 +1,36 @@
 -- ==========================================================================
 -- J-RICE main Hyprland config — Hyprland 0.57 Lua format
--- Entry point: sources all sub-modules.
+-- Entry point: loads modular Lua sub-configs.
 -- ==========================================================================
 
-require("./lua/monitors")
-require("./lua/appearance")
-require("./lua/keybindings")
-require("./lua/autostart")
+require("lua.monitors")
+require("lua.appearance")
+require("lua.keybindings")
+require("lua.autostart")
 
 -- ---------------------------------------------------------------------------
 -- Environment variables
 -- ---------------------------------------------------------------------------
-hl.env("XCURSOR_SIZE",         "24")
-hl.env("XCURSOR_THEME",        "Adwaita")
-hl.env("HYPRCURSOR_SIZE",      "24")
-hl.env("HYPRCURSOR_THEME",     "Adwaita")
-hl.env("GDK_BACKEND",          "wayland,x11")
-hl.env("QT_QPA_PLATFORM",      "wayland;xcb")
-hl.env("QT_QPA_PLATFORMTHEME", "qt5ct")
-hl.env("QT_STYLE_OVERRIDE",    "kvantum")
+hl.env("XCURSOR_SIZE",                      "24")
+hl.env("XCURSOR_THEME",                     "Adwaita")
+hl.env("HYPRCURSOR_SIZE",                   "24")
+hl.env("HYPRCURSOR_THEME",                  "Adwaita")
+hl.env("GDK_BACKEND",                       "wayland,x11")
+hl.env("QT_QPA_PLATFORM",                   "wayland;xcb")
 hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
-hl.env("MOZ_ENABLE_WAYLAND",   "1")
-hl.env("ELECTRON_OZONE_PLATFORM_HINT", "wayland")
-hl.env("XDG_CURRENT_DESKTOP",  "Hyprland")
-hl.env("XDG_SESSION_TYPE",     "wayland")
-hl.env("XDG_SESSION_DESKTOP",  "Hyprland")
+hl.env("MOZ_ENABLE_WAYLAND",                "1")
+hl.env("ELECTRON_OZONE_PLATFORM_HINT",      "wayland")
+hl.env("XDG_CURRENT_DESKTOP",               "Hyprland")
+hl.env("XDG_SESSION_TYPE",                  "wayland")
+hl.env("XDG_SESSION_DESKTOP",               "Hyprland")
 
 -- ---------------------------------------------------------------------------
--- Core configuration
+-- Core configuration (verified against Hyprland v0.57.0 config-options)
 -- ---------------------------------------------------------------------------
 hl.config({
     input = {
         kb_layout    = "us",
-        kb_model     = "pc105",
+        kb_model     = "",
         kb_variant   = "",
         kb_options   = "",
         repeat_rate  = 35,
@@ -42,7 +40,7 @@ hl.config({
         touchpad = {
             natural_scroll       = true,
             tap_to_click         = true,
-            drag_lock            = false,
+            drag_lock            = 0,
             disable_while_typing = true,
         },
     },
@@ -52,19 +50,18 @@ hl.config({
     },
 
     dwindle = {
-        pseudotile     = false,
-        preserve_split = true,
         force_split    = 0,
+        preserve_split = true,
         smart_split    = false,
         smart_resizing = true,
     },
 
     master = {
-        new_is_master        = false,
+        new_status           = "slave",
         new_on_top           = false,
         mfact                = 0.55,
         orientation          = "left",
-        always_center_master = false,
+        always_keep_position = false,
     },
 
     misc = {
@@ -105,7 +102,7 @@ hl.window_rule({
 
 hl.window_rule({
     name   = "float-wallpaper-gallery",
-    match  = { class = "^(wallpaper-gallery\\.py|jrice-wallpaper-gallery)$" },
+    match  = { class = "^(jrice-wallpaper-gallery|wallpaper-gallery\\.py)$" },
     float  = true,
     center = true,
     size   = { 940, 560 },
@@ -138,10 +135,11 @@ hl.window_rule({
 })
 
 hl.window_rule({
-    name   = "pinentry-float",
-    match  = { class = "^(Pinentry|pinentry).*" },
-    float  = true,
-    center = true,
+    name         = "pinentry-float",
+    match        = { class = "^(Pinentry|pinentry).*" },
+    float        = true,
+    center       = true,
+    stay_focused = true,
 })
 
 hl.window_rule({

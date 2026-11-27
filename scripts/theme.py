@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
 """
-J-RICE Theme Manager — non-destructive architecture.
+J-RICE Theme Manager — non-destructive, atomic configuration generator.
 
-Generates ONLY theme variables & color fragments:
-  - generated/theme-vars.css  (imported by waybar/style.css, wofi/style.css, swaync/style.css)
-  - generated/theme.css       (alias for compatibility)
-  - hypr/lua/theme.lua        (Hyprland borders/gaps/blur/rounding)
-  - kitty/theme.conf          (16-color terminal palette)
-  - hypr/hyprpaper.conf       (Hyprpaper 0.8+ wallpaper {} block)
-  - hypr/hyprlock.conf        (Hyprlock wallpaper + clock + date + input-field)
+Generates ONLY theme variable files and color fragments:
+  - generated/theme-vars.css
+  - generated/theme.css
+  - generated/qt-colors.conf
+  - hypr/lua/theme.lua
+  - kitty/theme.conf
+  - hypr/hyprpaper.conf
+  - hypr/hyprlock.conf
 
 Component stylesheets (waybar/style.css, wofi/style.css, swaync/style.css)
 are NEVER overwritten.
 
-Reloads each running daemon synchronously and reports real OK / WARN / FAIL / SKIP
-status per component, exiting non-zero if an active daemon reload fails.
+When run inside Hyprland, reloads each daemon synchronously and reports real
+[OK] / [WARN] / [FAIL] / [SKIP] status per component, exiting 1 on failure.
 """
 
 import argparse
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -41,13 +43,80 @@ def read_json(path: Path) -> dict:
         return json.load(f)
 
 
-def write_text(path: Path, content: str) -> None:
+def atomic_write_text(path: Path, content: str) -> None:
+    """Write file via same-directory temp file + os.replace to avoid partial writes."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content.rstrip() + "\n", encoding="utf-8")
+    text = content.rstrip() + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write_many(outputs: dict[Path, str]) -> None:
+    """Stage all outputs first, then replace them with best-effort rollback."""
+    staged: dict[Path, str] = {}
+    backups: dict[Path, str | None] = {}
+    committed: list[Path] = []
+    try:
+        for path, content in outputs.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, staged_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+            staged[path] = staged_name
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(content.rstrip() + "\n")
+            if path.is_dir() and not path.is_symlink():
+                raise IsADirectoryError(f"Generated output path is a directory: {path}")
+            if path.exists() and not path.is_symlink():
+                os.chmod(staged_name, stat.S_IMODE(path.stat().st_mode))
+            else:
+                os.chmod(staged_name, 0o644)
+            if path.exists() or path.is_symlink():
+                fd, backup_name = tempfile.mkstemp(prefix=f".{path.name}.backup.", dir=str(path.parent))
+                os.close(fd)
+                os.unlink(backup_name)
+                backups[path] = backup_name
+            else:
+                backups[path] = None
+
+        for path, staged_name in staged.items():
+            backup_name = backups[path]
+            if backup_name is not None:
+                os.replace(path, backup_name)
+            committed.append(path)
+            os.replace(staged_name, path)
+    except Exception:
+        for path in reversed(committed):
+            backup_name = backups.get(path)
+            try:
+                path.unlink(missing_ok=True)
+                if backup_name is None:
+                    continue
+                else:
+                    os.replace(backup_name, path)
+                    backups[path] = None
+            except OSError:
+                pass
+        raise
+    finally:
+        for name in (*staged.values(), *(p for p in backups.values() if p)):
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
 
 
 def hex_to_rgb_tuple(hex_color: str) -> tuple[int, int, int]:
     h = hex_color.lstrip("#")
+    if len(h) != 6:
+        raise ValueError(f"Expected 6-digit hex color, got {hex_color!r}")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
@@ -60,22 +129,39 @@ def load_settings():
     else:
         state = {"theme": "hyde", "accent": "purple"}
 
-    if state["theme"] not in themes:
-        raise ValueError(f"Unknown theme: {state['theme']}")
-    if state["accent"] not in palettes:
-        raise ValueError(f"Unknown accent: {state['accent']}")
+    if state.get("theme") not in themes:
+        raise ValueError(f"Unknown theme: {state.get('theme')!r}")
+    if state.get("accent") not in palettes:
+        raise ValueError(f"Unknown accent: {state.get('accent')!r}")
 
     return themes, palettes, state
 
 
-def resolve_active_wallpaper(theme_key: str) -> Path:
-    """Resolve active wallpaper path from state/wallpaper.json + theme folder."""
-    wall_state = {}
-    if WALL_STATE_FILE.exists():
+def resolve_active_wallpaper(theme_key: str, wall_state_override: dict | None = None) -> Path:
+    """
+    Resolve active wallpaper path from state/wallpaper.json + theme directory.
+    Honors cross-theme 'active_path' override when present and valid.
+    """
+    if wall_state_override is not None:
+        wall_state = wall_state_override
+    else:
+        wall_state = {}
+        if WALL_STATE_FILE.exists():
+            try:
+                wall_state = read_json(WALL_STATE_FILE)
+            except Exception:
+                wall_state = {}
+
+    active_override = wall_state.get("active_path")
+    if isinstance(active_override, str) and active_override:
+        wall_root = (ROOT / "wallpapers").resolve()
+        candidate = (wall_root / active_override).resolve()
         try:
-            wall_state = read_json(WALL_STATE_FILE)
-        except Exception:
-            wall_state = {}
+            candidate.relative_to(wall_root)
+            if candidate.is_file() and candidate.suffix.lower() in EXTENSIONS:
+                return candidate
+        except ValueError:
+            pass
 
     wallpaper_dir = ROOT / "wallpapers" / theme_key
     if not wallpaper_dir.is_dir():
@@ -90,29 +176,38 @@ def resolve_active_wallpaper(theme_key: str) -> Path:
 
     val = wall_state.get(theme_key, 0)
     if isinstance(val, str):
-        candidate = wallpaper_dir / val
-        if candidate.is_file():
-            return candidate
+        wall_root = wallpaper_dir.resolve()
+        candidate = (wallpaper_dir / val).resolve()
+        try:
+            candidate.relative_to(wall_root)
+            if candidate.is_file() and candidate.suffix.lower() in EXTENSIONS:
+                return candidate
+        except ValueError:
+            pass
         val = 0
 
-    idx = max(0, min(int(val), len(papers) - 1))
+    try:
+        idx = int(val)
+    except (TypeError, ValueError):
+        idx = 0
+    idx = max(0, min(idx, len(papers) - 1))
     return papers[idx]
 
 
-def generate_wallpaper_configs(
+def build_wallpaper_outputs(
     active_wall: Path,
     theme: dict,
     accent: dict,
     path_prefix: str | None = None,
-) -> None:
-    """Generate hypr/hyprpaper.conf and hypr/hyprlock.conf for active_wall."""
+) -> dict[Path, str]:
+    """Build hypr/hyprpaper.conf and hypr/hyprlock.conf contents in memory."""
     bg = theme["background"]
     surface = theme["surface"]
     fg = theme["foreground"]
     muted = theme["muted"]
     primary = accent["primary"]
     secondary = accent["secondary"]
-    rounding = theme["rounding"]
+    rounding = int(theme["rounding"])
 
     wall_str = (
         f"{path_prefix.rstrip('/')}/{active_wall.relative_to(ROOT).as_posix()}"
@@ -120,7 +215,6 @@ def generate_wallpaper_configs(
         else active_wall.as_posix()
     )
 
-    # Hyprpaper 0.8+ block configuration syntax (no deprecated preload= lines)
     hyprpaper = f"""\
 # J-RICE hyprpaper config — AUTO-GENERATED by theme.py
 # Theme: {theme['name']}
@@ -133,7 +227,6 @@ wallpaper {{
     fit_mode = cover
 }}
 """
-    write_text(ROOT / "hypr" / "hyprpaper.conf", hyprpaper)
 
     sr, sg, sb = hex_to_rgb_tuple(surface)
     br, bgg, bb = hex_to_rgb_tuple(bg)
@@ -142,7 +235,6 @@ wallpaper {{
     pr, pg, pb = hex_to_rgb_tuple(primary)
     secr, secg, secb = hex_to_rgb_tuple(secondary)
 
-    # Hyprlock configuration — clean Hyprlock syntax without hardcoded ## Pango spans
     hyprlock = f"""\
 # J-RICE hyprlock config — AUTO-GENERATED by theme.py
 # Theme  : {theme['name']}
@@ -227,15 +319,32 @@ label {{
     valign      = center
 }}
 """
-    write_text(ROOT / "hypr" / "hyprlock.conf", hyprlock)
+
+    return {
+        ROOT / "hypr" / "hyprpaper.conf": hyprpaper,
+        ROOT / "hypr" / "hyprlock.conf": hyprlock,
+    }
 
 
-def generate(
+def generate_wallpaper_configs(
+    active_wall: Path,
+    theme: dict,
+    accent: dict,
+    path_prefix: str | None = None,
+) -> None:
+    """Validate and atomically write hyprpaper.conf and hyprlock.conf."""
+    outputs = build_wallpaper_outputs(active_wall, theme, accent, path_prefix=path_prefix)
+    atomic_write_many(outputs)
+
+
+def build_all_outputs(
     themes: dict,
     palettes: dict,
     state: dict,
     path_prefix: str | None = None,
-) -> Path:
+    wall_state_override: dict | None = None,
+) -> tuple[Path, dict[Path, str]]:
+    """Validate all inputs and build all generated files in memory before writing."""
     theme = themes[state["theme"]]
     accent = palettes[state["accent"]]
 
@@ -245,12 +354,16 @@ def generate(
     muted = theme["muted"]
     primary = accent["primary"]
     secondary = accent["secondary"]
-    rounding = theme["rounding"]
-    gaps_in = theme["gaps_in"]
-    gaps_out = theme["gaps_out"]
-    blur = str(theme["blur"]).lower()
 
-    # 1. CSS variables ONLY (Waybar/Wofi/SwayNC import this)
+    # Validate hex colors upfront before writing anything
+    for c in (bg, surface, fg, muted, primary, secondary):
+        hex_to_rgb_tuple(c)
+
+    rounding = int(theme["rounding"])
+    gaps_in = int(theme["gaps_in"])
+    gaps_out = int(theme["gaps_out"])
+    blur = str(bool(theme["blur"])).lower()
+
     css_vars = f"""\
 /* J-RICE theme variables — AUTO-GENERATED, do not hand-edit.
    Component stylesheets import this file; layout CSS is never overwritten.
@@ -267,10 +380,7 @@ def generate(
 @define-color surface_dim   alpha({surface}, 0.85);
 @define-color surface_hover alpha({surface}, 0.95);
 """
-    write_text(GENERATED_DIR / "theme-vars.css", css_vars)
-    write_text(GENERATED_DIR / "theme.css", css_vars)
 
-    # 2. Hyprland Lua theme module
     lua = f"""\
 -- J-RICE Hyprland theme module — AUTO-GENERATED by theme.py
 -- Theme  : {theme['name']}
@@ -315,9 +425,7 @@ hl.config({{
     }},
 }})
 """
-    write_text(ROOT / "hypr" / "lua" / "theme.lua", lua)
 
-    # 3. Kitty full 16-color palette fragment
     kitty = f"""\
 # J-RICE kitty colours — AUTO-GENERATED by theme.py
 # Theme  : {theme['name']}
@@ -359,20 +467,46 @@ color13 #c0caf5
 color14 #a9e1f7
 color15 #ffffff
 """
-    write_text(ROOT / "kitty" / "theme.conf", kitty)
 
-    # 4. Qt5ct / Qt6ct custom palette fragment (saved in generated/ for portability)
     qt_colors = f"""\
 [ColorScheme]
 active_colors=#ff{fg[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{muted[1:]}, #ff{fg[1:]}, #ff{fg[1:]}, #ff{fg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{primary[1:]}, #ff{bg[1:]}, #ff{primary[1:]}, #ff{secondary[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{fg[1:]}, #80{muted[1:]}
 disabled_colors=#ff{muted[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{muted[1:]}, #ff{muted[1:]}, #ff{muted[1:]}, #ff{muted[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{muted[1:]}, #ff{primary[1:]}, #ff{secondary[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{muted[1:]}, #80{muted[1:]}
 inactive_colors=#ff{fg[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{muted[1:]}, #ff{fg[1:]}, #ff{fg[1:]}, #ff{fg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{fg[1:]}, #ff{primary[1:]}, #ff{secondary[1:]}, #ff{surface[1:]}, #ff{bg[1:]}, #ff{surface[1:]}, #ff{fg[1:]}, #80{muted[1:]}
 """
-    write_text(GENERATED_DIR / "qt-colors.conf", qt_colors)
 
-    # 5. Active wallpaper -> hyprpaper.conf + hyprlock.conf
-    active_wall = resolve_active_wallpaper(state["theme"])
-    generate_wallpaper_configs(active_wall, theme, accent, path_prefix=path_prefix)
+    active_wall = resolve_active_wallpaper(state["theme"], wall_state_override=wall_state_override)
+    outputs = {
+        GENERATED_DIR / "theme-vars.css": css_vars,
+        GENERATED_DIR / "theme.css": css_vars,
+        GENERATED_DIR / "qt-colors.conf": qt_colors,
+        ROOT / "hypr" / "lua" / "theme.lua": lua,
+        ROOT / "kitty" / "theme.conf": kitty,
+    }
+    outputs.update(build_wallpaper_outputs(active_wall, theme, accent, path_prefix=path_prefix))
+    return active_wall, outputs
+
+
+def generate(
+    themes: dict,
+    palettes: dict,
+    state: dict,
+    path_prefix: str | None = None,
+    state_to_save: dict | None = None,
+    wall_state_to_save: dict | None = None,
+) -> Path:
+    """Validate everything in memory, then atomically write state + generated files."""
+    active_wall, outputs = build_all_outputs(
+        themes, palettes, state,
+        path_prefix=path_prefix,
+        wall_state_override=wall_state_to_save,
+    )
+
+    if state_to_save is not None:
+        outputs[STATE_FILE] = json.dumps(state_to_save, indent=4)
+    if wall_state_to_save is not None:
+        outputs[WALL_STATE_FILE] = json.dumps(wall_state_to_save, indent=4)
+    atomic_write_many(outputs)
 
     return active_wall
 
@@ -381,82 +515,68 @@ def _run(cmd: list[str], timeout: float = 5.0) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
+def _uid_args() -> list[str]:
+    return ["-u", str(os.getuid())] if hasattr(os, "getuid") else []
+
+
 def _proc_running(name: str) -> bool:
     if not shutil.which("pgrep"):
         return False
-    res = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True)
+    res = subprocess.run(["pgrep", *_uid_args(), "-x", name], capture_output=True, text=True)
     return res.returncode == 0
 
 
 def _restart_detached(name: str, args: list[str], wait_sec: float = 0.6) -> tuple[str, str]:
-    """Stop existing process, start detached, and verify it stays alive."""
+    """Stop current user's exact process, launch detached, verify alive, clean up temp log."""
     if not shutil.which(name):
         return ("SKIP", f"{name} not installed")
 
     if _proc_running(name):
-        subprocess.run(["pkill", "-x", name], capture_output=True)
+        subprocess.run(["pkill", *_uid_args(), "-x", name], capture_output=True)
         for _ in range(15):
             if not _proc_running(name):
                 break
             time.sleep(0.1)
 
-    log_file = tempfile.NamedTemporaryFile(
-        prefix=f"jrice-{name}-", suffix=".log", delete=False, mode="w+"
-    )
+    fd, log_path = tempfile.mkstemp(prefix=f"jrice-{name}-", suffix=".log")
     try:
-        proc = subprocess.Popen(
-            [name, *args],
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        time.sleep(wait_sec)
-        rc = proc.poll()
-        if rc is not None:
-            log_file.flush()
-            log_file.seek(0)
-            err = log_file.read().strip().splitlines()
-            tail = " | ".join(err[-3:]) if err else f"exit code {rc}"
-            return ("FAIL", f"exited immediately ({tail})")
-        return ("OK", f"restarted (pid {proc.pid})")
+        with os.fdopen(fd, "w+", encoding="utf-8", errors="replace") as log_file:
+            proc = subprocess.Popen(
+                [name, *args],
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            time.sleep(wait_sec)
+            rc = proc.poll()
+            if rc is not None:
+                log_file.flush()
+                log_file.seek(0)
+                err_lines = [ln.strip() for ln in log_file.read().splitlines() if ln.strip()]
+                tail = " | ".join(err_lines[-3:]) if err_lines else f"exit code {rc}"
+                return ("FAIL", f"exited immediately ({tail})")
+            return ("OK", f"restarted (pid {proc.pid})")
     except Exception as exc:
         return ("FAIL", str(exc))
     finally:
-        log_file.close()
+        try:
+            os.unlink(log_path)
+        except OSError:
+            pass
 
 
 def apply_gtk_qt_settings() -> tuple[str, str]:
-    """Update GTK gsettings and Qt color files without overriding XFCE."""
+    """Sync the optional Qt palette without changing desktop-wide GTK settings."""
     if not sys.platform.startswith("linux"):
         return ("SKIP", f"GTK/Qt reload skipped on {sys.platform}")
 
-    notes = []
+    notes = ["global GTK settings left unchanged"]
     status = "OK"
 
-    if shutil.which("gsettings"):
-        settings = [
-            ("org.gnome.desktop.interface", "color-scheme", "prefer-dark"),
-            ("org.gnome.desktop.interface", "gtk-theme", "Adwaita-dark"),
-            ("org.gnome.desktop.interface", "icon-theme", "Papirus-Dark"),
-        ]
-        failed = []
-        for schema, key, val in settings:
-            res = _run(["gsettings", "set", schema, key, val], timeout=3.0)
-            if res.returncode != 0:
-                failed.append(f"{key}: {res.stderr.strip() or res.returncode}")
-        if failed:
-            status = "WARN"
-            notes.append("gsettings partial: " + "; ".join(failed))
-        else:
-            notes.append("gsettings updated")
-    else:
-        notes.append("gsettings missing")
-        status = "WARN"
-
     qt_src = GENERATED_DIR / "qt-colors.conf"
+    cfg_base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
     if qt_src.exists():
-        for qt_dir in [Path.home() / ".config" / "qt5ct" / "colors",
-                       Path.home() / ".config" / "qt6ct" / "colors"]:
+        for qt_dir in (cfg_base / "qt5ct" / "colors", cfg_base / "qt6ct" / "colors"):
             try:
                 qt_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(qt_src, qt_dir / "jrice.conf")
@@ -469,10 +589,7 @@ def apply_gtk_qt_settings() -> tuple[str, str]:
 
 
 def reload_daemons(active_wall: Path) -> list[tuple[str, str, str]]:
-    """
-    Reload running desktop daemons synchronously and return [(name, status, detail)].
-    Statuses: OK, WARN, FAIL, SKIP.
-    """
+    """Reload running desktop daemons synchronously and return [(name, status, detail)]."""
     results: list[tuple[str, str, str]] = []
     in_hypr = bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
 
@@ -485,11 +602,10 @@ def reload_daemons(active_wall: Path) -> list[tuple[str, str, str]]:
         results.append(("gtk/qt", *apply_gtk_qt_settings()))
         return results
 
-    # 1. Hyprland config reload
     if shutil.which("hyprctl"):
         res = _run(["hyprctl", "reload"], timeout=5.0)
         out = (res.stdout + " " + res.stderr).strip()
-        if res.returncode != 0 or "err" in out.lower() or "invalid" in out.lower():
+        if res.returncode != 0 or any(k in out.lower() for k in ("err", "invalid", "fail")):
             results.append(("hyprland", "FAIL", out or f"exit {res.returncode}"))
         else:
             err_check = _run(["hyprctl", "configerrors"], timeout=3.0)
@@ -501,10 +617,8 @@ def reload_daemons(active_wall: Path) -> list[tuple[str, str, str]]:
     else:
         results.append(("hyprland", "FAIL", "hyprctl not found"))
 
-    # 2. Waybar
     results.append(("waybar", *_restart_detached("waybar", [])))
 
-    # 3. SwayNC (prefer live IPC reload; fallback to restart)
     if shutil.which("swaync-client") and _proc_running("swaync"):
         r1 = _run(["swaync-client", "-R"], timeout=3.0)
         r2 = _run(["swaync-client", "-rs"], timeout=3.0)
@@ -515,7 +629,6 @@ def reload_daemons(active_wall: Path) -> list[tuple[str, str, str]]:
     else:
         results.append(("swaync", *_restart_detached("swaync", [])))
 
-    # 4. Hyprpaper + active wallpaper IPC
     try:
         sys.path.insert(0, str(ROOT / "scripts"))
         import wallpaper as wp  # noqa: E402
@@ -524,9 +637,8 @@ def reload_daemons(active_wall: Path) -> list[tuple[str, str, str]]:
     except Exception as exc:
         results.append(("hyprpaper", "FAIL", str(exc)))
 
-    # 5. Kitty live color reload
     if _proc_running("kitty"):
-        res = _run(["pkill", "-SIGUSR1", "-x", "kitty"], timeout=3.0)
+        res = _run(["pkill", *_uid_args(), "-SIGUSR1", "-x", "kitty"], timeout=3.0)
         if res.returncode == 0:
             results.append(("kitty", "OK", "sent SIGUSR1 to running kitty instances"))
         else:
@@ -534,9 +646,7 @@ def reload_daemons(active_wall: Path) -> list[tuple[str, str, str]]:
     else:
         results.append(("kitty", "SKIP", "no running kitty process"))
 
-    # 6. GTK / Qt
     results.append(("gtk/qt", *apply_gtk_qt_settings()))
-
     return results
 
 
@@ -568,14 +678,36 @@ def main():
         print(f"Accent : {palettes[state['accent']]['name']} ({state['accent']})")
         return
 
+    state_to_save = None
+    wall_state_to_save = None
     if args.command == "set":
+        new_state = dict(state)
+        theme_changed = bool(args.theme and args.theme != state["theme"])
         if args.theme:
-            state["theme"] = args.theme
+            new_state["theme"] = args.theme
         if args.accent:
-            state["accent"] = args.accent
-        write_text(STATE_FILE, json.dumps(state, indent=4))
+            new_state["accent"] = args.accent
+        state = new_state
+        state_to_save = state
 
-    active_wall = generate(themes, palettes, state, path_prefix=args.path_prefix)
+        # Explicit theme switch clears any cross-theme wallpaper override
+        if theme_changed and WALL_STATE_FILE.exists():
+            try:
+                wstate = read_json(WALL_STATE_FILE)
+                if "active_path" in wstate:
+                    wstate.pop("active_path", None)
+                    wall_state_to_save = wstate
+            except Exception:
+                pass
+
+    active_wall = generate(
+        themes,
+        palettes,
+        state,
+        path_prefix=args.path_prefix,
+        state_to_save=state_to_save,
+        wall_state_to_save=wall_state_to_save,
+    )
 
     print("Generated theme configs:")
     print(f"  Theme     : {themes[state['theme']]['name']}")
@@ -599,4 +731,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)

@@ -4,7 +4,10 @@
 -- Theme colours / gaps / borders live in lua/theme.lua (auto-generated).
 -- ==========================================================================
 
-require("./lua/theme")
+local ok, err = pcall(require, "lua.theme")
+if not ok then
+    print("J-RICE: lua.theme not loaded yet (" .. tostring(err) .. ")")
+end
 
 -- ---------------------------------------------------------------------------
 -- Bezier curves
@@ -97,7 +100,7 @@ hl.animation({
 })
 
 -- ---------------------------------------------------------------------------
--- Border colour animation
+-- Border colour animation (avoid "loop" to prevent continuous 60fps GPU burn)
 -- ---------------------------------------------------------------------------
 hl.animation({
     leaf    = "border",
@@ -111,7 +114,7 @@ hl.animation({
     enabled = true,
     speed   = 8,
     bezier  = "easeOutExpo",
-    style   = "loop",
+    style   = "once",
 })
 
 -- ---------------------------------------------------------------------------

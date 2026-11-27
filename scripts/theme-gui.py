@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
 J-RICE Theme GUI — zenity / wofi theme + accent switcher.
-Restores valid Nerd Font / Unicode labels and surfaces theme.py errors.
 """
 
 import json
@@ -47,6 +46,8 @@ def run_wofi_dmenu(options: list[str], prompt: str) -> str | None:
          "--no-actions", "--gtk-dark"],
         input="\n".join(options), capture_output=True, text=True, timeout=60
     )
+    if result.returncode != 0:
+        return None
     return result.stdout.strip() or None
 
 
@@ -63,12 +64,17 @@ def run_zenity_list(choices: list[str], title: str, col_header: str) -> str | No
          *choices],
         capture_output=True, text=True, timeout=60
     )
+    if result.returncode != 0:
+        return None
     return result.stdout.strip() or None
 
 
 def pick_option(options: list[str], prompt: str, title: str) -> str | None:
     if shutil.which("zenity"):
-        return run_zenity_list(options, title, prompt)
+        picked = run_zenity_list(options, title, prompt)
+        if picked is not None:
+            return picked
+        return None
     return run_wofi_dmenu(options, prompt)
 
 
@@ -103,12 +109,14 @@ def main():
     if new_accent is None:
         return
 
+    env = os.environ.copy()
+    env["JRICE_ROOT"] = str(ROOT)
     res = subprocess.run(
         [
             "python3", str(ROOT / "scripts" / "theme.py"),
             "set", "--theme", new_theme, "--accent", new_accent,
         ],
-        capture_output=True, text=True
+        capture_output=True, text=True, env=env
     )
     if res.stdout:
         print(res.stdout)

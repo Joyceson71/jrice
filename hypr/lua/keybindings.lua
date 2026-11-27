@@ -1,16 +1,19 @@
 -- ==========================================================================
 -- J-RICE keybindings — Hyprland 0.57 Lua format
--- Avoids calling unverified hl.dsp helpers and eliminates keybind collisions.
--- All paths use os.getenv("HOME") instead of ~ expansion.
+-- Uses portable repo resolution ($XDG_CONFIG_HOME/jrice -> $HOME/jrice)
+-- and canonical XKB keysym casing.
 -- ==========================================================================
 
-local mod  = "SUPER"
-local home = os.getenv("HOME") or "/home/jd"
+local mod = "SUPER"
+
+local function jrice_exec(rel_cmd)
+    return 'bash -c \'R="${XDG_CONFIG_HOME:-$HOME/.config}/jrice"; [ -d "$R" ] || R="$HOME/jrice"; exec ' .. rel_cmd:gsub("__ROOT__", '"$R"') .. "'"
+end
 
 -- ---------------------------------------------------------------------------
 -- Core applications
 -- ---------------------------------------------------------------------------
-hl.bind(mod .. " + RETURN",        hl.dsp.exec_cmd("kitty"))
+hl.bind(mod .. " + Return",        hl.dsp.exec_cmd("kitty"))
 hl.bind(mod .. " + D",             hl.dsp.exec_cmd("wofi --show drun --gtk-dark"))
 hl.bind(mod .. " + E",             hl.dsp.exec_cmd("thunar"))
 hl.bind(mod .. " + B",             hl.dsp.exec_cmd("firefox-esr"))
@@ -25,18 +28,18 @@ hl.bind(mod .. " + P",             hl.dsp.window.pseudo())
 hl.bind(mod .. " + S",             hl.dsp.layout("togglesplit"))
 
 -- ---------------------------------------------------------------------------
--- Focus movement (arrow keys — leaves SUPER+L free for lock!)
+-- Focus movement (arrow keys — keeps SUPER+L dedicated to lock)
 -- ---------------------------------------------------------------------------
-hl.bind(mod .. " + LEFT",          hl.dsp.focus({ direction = "left" }))
-hl.bind(mod .. " + RIGHT",         hl.dsp.focus({ direction = "right" }))
-hl.bind(mod .. " + UP",            hl.dsp.focus({ direction = "up" }))
-hl.bind(mod .. " + DOWN",          hl.dsp.focus({ direction = "down" }))
+hl.bind(mod .. " + Left",          hl.dsp.focus({ direction = "left" }))
+hl.bind(mod .. " + Right",         hl.dsp.focus({ direction = "right" }))
+hl.bind(mod .. " + Up",            hl.dsp.focus({ direction = "up" }))
+hl.bind(mod .. " + Down",          hl.dsp.focus({ direction = "down" }))
 
 -- Move windows
-hl.bind(mod .. " + SHIFT + LEFT",  hl.dsp.window.move({ direction = "left" }))
-hl.bind(mod .. " + SHIFT + RIGHT", hl.dsp.window.move({ direction = "right" }))
-hl.bind(mod .. " + SHIFT + UP",    hl.dsp.window.move({ direction = "up" }))
-hl.bind(mod .. " + SHIFT + DOWN",  hl.dsp.window.move({ direction = "down" }))
+hl.bind(mod .. " + SHIFT + Left",  hl.dsp.window.move({ direction = "left" }))
+hl.bind(mod .. " + SHIFT + Right", hl.dsp.window.move({ direction = "right" }))
+hl.bind(mod .. " + SHIFT + Up",    hl.dsp.window.move({ direction = "up" }))
+hl.bind(mod .. " + SHIFT + Down",  hl.dsp.window.move({ direction = "down" }))
 
 -- ---------------------------------------------------------------------------
 -- Workspaces (1-9)
@@ -55,22 +58,22 @@ hl.bind(mod .. " + mouse_up",      hl.dsp.focus({ workspace = "e-1" }))
 -- ---------------------------------------------------------------------------
 hl.bind(mod .. " + L",             hl.dsp.exec_cmd("hyprlock"))
 hl.bind(mod .. " + SHIFT + R",     hl.dsp.exec_cmd("hyprctl reload"))
-hl.bind(mod .. " + SHIFT + Q",     hl.dsp.exec_cmd(home .. "/jrice/scripts/logout-menu.sh"))
+hl.bind(mod .. " + SHIFT + Q",     hl.dsp.exec_cmd(jrice_exec("__ROOT__/scripts/logout-menu.sh")))
 hl.bind(mod .. " + M",             hl.dsp.exit())
 
 -- ---------------------------------------------------------------------------
 -- Wallpaper controls
 -- ---------------------------------------------------------------------------
-hl.bind(mod .. " + SHIFT + W",     hl.dsp.exec_cmd("python3 " .. home .. "/jrice/scripts/wallpaper.py next"))
-hl.bind(mod .. " + SHIFT + P",     hl.dsp.exec_cmd("python3 " .. home .. "/jrice/scripts/wallpaper.py prev"))
-hl.bind(mod .. " + SHIFT + N",     hl.dsp.exec_cmd("python3 " .. home .. "/jrice/scripts/wallpaper.py random"))
-hl.bind(mod .. " + SHIFT + G",     hl.dsp.exec_cmd("python3 " .. home .. "/jrice/scripts/wallpaper.py gallery"))
+hl.bind(mod .. " + SHIFT + W",     hl.dsp.exec_cmd(jrice_exec("python3 __ROOT__/scripts/wallpaper.py next")))
+hl.bind(mod .. " + SHIFT + P",     hl.dsp.exec_cmd(jrice_exec("python3 __ROOT__/scripts/wallpaper.py prev")))
+hl.bind(mod .. " + SHIFT + N",     hl.dsp.exec_cmd(jrice_exec("python3 __ROOT__/scripts/wallpaper.py random")))
+hl.bind(mod .. " + SHIFT + G",     hl.dsp.exec_cmd(jrice_exec("python3 __ROOT__/scripts/wallpaper.py gallery")))
 
 -- ---------------------------------------------------------------------------
 -- Theme controls
 -- ---------------------------------------------------------------------------
-hl.bind(mod .. " + SHIFT + T",     hl.dsp.exec_cmd(home .. "/jrice/scripts/cycle-theme.sh"))
-hl.bind(mod .. " + CTRL + T",      hl.dsp.exec_cmd("python3 " .. home .. "/jrice/scripts/theme-gui.py"))
+hl.bind(mod .. " + SHIFT + T",     hl.dsp.exec_cmd(jrice_exec("__ROOT__/scripts/cycle-theme.sh")))
+hl.bind(mod .. " + CTRL + T",      hl.dsp.exec_cmd(jrice_exec("python3 __ROOT__/scripts/theme-gui.py")))
 
 -- ---------------------------------------------------------------------------
 -- Notifications (SwayNC)
@@ -80,13 +83,13 @@ hl.bind(mod .. " + N",             hl.dsp.exec_cmd("swaync-client -t -sw"))
 -- ---------------------------------------------------------------------------
 -- Screenshots
 -- ---------------------------------------------------------------------------
-hl.bind("PRINT", hl.dsp.exec_cmd(
-    'bash -c \'mkdir -p "$HOME/Pictures/Screenshots" && grim -g "$(slurp)" "$HOME/Pictures/Screenshots/screenshot-$(date +%Y%m%d-%H%M%S).png"\''
+hl.bind("Print", hl.dsp.exec_cmd(
+    'bash -c \'mkdir -p "$HOME/Pictures/Screenshots" && g=$(slurp) && [ -n "$g" ] && grim -g "$g" "$HOME/Pictures/Screenshots/screenshot-$(date +%Y%m%d-%H%M%S).png"\''
 ))
-hl.bind("SHIFT + PRINT", hl.dsp.exec_cmd(
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd(
     'bash -c \'mkdir -p "$HOME/Pictures/Screenshots" && grim "$HOME/Pictures/Screenshots/screenshot-$(date +%Y%m%d-%H%M%S).png"\''
 ))
-hl.bind("CTRL + PRINT", hl.dsp.exec_cmd(
+hl.bind("CTRL + Print", hl.dsp.exec_cmd(
     'bash -c \'grim - | wl-copy\''
 ))
 
